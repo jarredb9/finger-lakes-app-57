@@ -108,6 +108,9 @@
     - [x] Run `python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools` and confirm all Phase 7 tests pass
 - [x] Task: Conductor - User Manual Verification 'Phase 7: Turn Orchestrator & conductor-auto CLI' (Protocol in workflow.md) [commit: b3ad5c64]
 
+### Phase: Review Fixes
+- [x] Task: Apply Phase 7 review remediations (preserve direct/shadowed track paths in `auto_cli.py`, guard `dispatch_gate2_review` against stale append-log `conversation_id` via `start_offset`, forward `profile.models.default_brain_dir`, route repair notice via `DualLogger` and quiet test stderr) [commit: 818260a1]
+
 ## Phase 8: Module Compaction, Seam Deepening & Helper Deduplication
 - [ ] Task: Compact `profile.py` with table-driven TOML section loaders to eliminate vertical ternary boilerplate (TDD Green phase)
     - [ ] Refactor `scripts/conductor-tools/conductor_tools/profile.py` by replacing the repetitive per-field `if "key" in raw else defaults.key` ternary blocks across `_parse_planning`, `_parse_type_check`, `_parse_suites`, `_parse_domains`, `_parse_exempt`, `_parse_paths`, `_parse_supervisor`, `_parse_safety`, and `_parse_models` with table-driven field-extraction helpers (preserving 100% public interface, readable formatting/type annotations, and validation error parity)
