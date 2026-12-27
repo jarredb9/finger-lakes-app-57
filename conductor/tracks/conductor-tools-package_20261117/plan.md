@@ -63,7 +63,7 @@
     - [x] Run `python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools` and confirm all Phase 4 tests pass
 - [x] Task: Conductor - User Manual Verification 'Phase 4: Prompt Templates & conductor-prompt CLI' (Protocol in workflow.md) [commit: cd652a44]
 
-## Phase 5: Streaming Telemetry, Subprocess Adapter & Model Matrix
+## Phase 5: Streaming Telemetry, Subprocess Adapter & Model Matrix [checkpoint: 9a94674a]
 - [x] Task: Write failing unit tests for `streaming.py` (TDD Red phase) [commit: cc5a557a]
     - [x] Create `scripts/conductor-tools/tests/test_streaming.py` testing `DualLogger`, `_StreamJsonTracker`, `_TurnOutputSink`, NDJSON `conversation_id` extraction, and brain directory snapshotting with `CONDUCTOR_BRAIN_DIR` override (reusing `models.TurnStreamConfig` without redeclaring models)
     - [x] Run `python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools -p "test_streaming.py"` and confirm expected failures
@@ -76,7 +76,7 @@
 - [x] Task: Implement `process.py` (TDD Green phase) [commit: ecc7c8fc]
     - [x] Implement `scripts/conductor-tools/conductor_tools/process.py` without dead `proc.stdin.write` code and with 4-tier `resolve_model_config`, delegating all stream/NDJSON tracking to `conductor_tools.streaming` with zero duplicated stream-decoding logic (target <= 350 LOC)
     - [x] Run `python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools` and confirm all Phase 5 tests pass
-- [ ] Task: Conductor - User Manual Verification 'Phase 5: Streaming Telemetry, Subprocess Adapter & Model Matrix' (Protocol in workflow.md)
+- [x] Task: Conductor - User Manual Verification 'Phase 5: Streaming Telemetry, Subprocess Adapter & Model Matrix' (Protocol in workflow.md) [commit: 9a94674a]
 
 ## Phase 6: Post-Turn Supervisor Verification Gates
 - [ ] Task: Write failing unit tests for `supervisor.py` (TDD Red phase)
