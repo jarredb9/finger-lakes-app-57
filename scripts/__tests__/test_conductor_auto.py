@@ -29,7 +29,9 @@ from conductor_tools.process import (  # noqa: E402
     run_agy_turn,
 )
 
-_TIMESTAMP_PREFIX_RE = re.compile(r"^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\]", re.MULTILINE)
+_TIMESTAMP_PREFIX_RE = re.compile(
+    r"^\[(?:\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}:\d{2}\]", re.MULTILINE
+)
 
 _REEXEC_HARNESS = r"""
 import collections

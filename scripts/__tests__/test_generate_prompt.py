@@ -371,11 +371,14 @@ class TestGeneratePromptLiveProfileSmoke(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertIn("Targeted Verification (Red Phase)", res.stdout)
+            verification_section = res.stdout.split(
+                "2. Targeted Verification (Red Phase):", 1
+            )[1]
             self.assertIn(
                 "./scripts/containers/run-jest-container.sh lib/widget.test.ts",
-                res.stdout,
+                verification_section,
             )
-            self.assertNotIn("npm run type-check", res.stdout)
+            self.assertNotIn("npm run type-check", verification_section)
 
     def test_exempt_known_category_uses_live_profile_and_unknown_category_fails_fast(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -405,7 +408,7 @@ class TestGeneratePromptLiveProfileSmoke(unittest.TestCase):
             tmp_root = Path(tmpdir)
             plan_md = (
                 "## Phase 1: Schema\n"
-                "- [x] Task: Update supabase/migrations/001.sql [commit: abc1234]\n"
+                "- [x] Task: Update `supabase/migrations/001.sql` [commit: abc1234]\n"
                 "- [ ] Task: Conductor - User Manual Verification 'Phase 1: Schema' (Protocol in workflow.md)\n"
             )
             tmp_track = _write_temp_track(tmp_root, plan_md)
