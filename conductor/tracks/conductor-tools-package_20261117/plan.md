@@ -73,9 +73,9 @@
 - [x] Task: Write failing unit tests for `process.py` (TDD Red phase) [commit: 6e2af837]
     - [x] Create `scripts/conductor-tools/tests/test_process.py` testing `build_agy_command` flag ordering, `run_agy_turn`, `_drain_stdout_select`, removal of dead `proc.stdin.write` path, process-group SIGTERM/SIGKILL termination, `parse_timeout`, `format_resume_command`, and 4-tier `resolve_model_config` (`--<role>-model` > `CONDUCTOR_<ROLE>_MODEL` > `--model-family`/`CONDUCTOR_MODEL_FAMILY` + `efforts` > `profile.models`)
     - [x] Run `python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools -p "test_process.py"` and confirm expected failures
-- [ ] Task: Implement `process.py` (TDD Green phase)
-    - [ ] Implement `scripts/conductor-tools/conductor_tools/process.py` without dead `proc.stdin.write` code and with 4-tier `resolve_model_config`, delegating all stream/NDJSON tracking to `conductor_tools.streaming` with zero duplicated stream-decoding logic (target <= 350 LOC)
-    - [ ] Run `python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools` and confirm all Phase 5 tests pass
+- [x] Task: Implement `process.py` (TDD Green phase) [commit: ecc7c8fc]
+    - [x] Implement `scripts/conductor-tools/conductor_tools/process.py` without dead `proc.stdin.write` code and with 4-tier `resolve_model_config`, delegating all stream/NDJSON tracking to `conductor_tools.streaming` with zero duplicated stream-decoding logic (target <= 350 LOC)
+    - [x] Run `python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools` and confirm all Phase 5 tests pass
 - [ ] Task: Conductor - User Manual Verification 'Phase 5: Streaming Telemetry, Subprocess Adapter & Model Matrix' (Protocol in workflow.md)
 
 ## Phase 6: Post-Turn Supervisor Verification Gates
