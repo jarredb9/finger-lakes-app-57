@@ -111,7 +111,7 @@
 ### Phase: Review Fixes
 - [x] Task: Apply Phase 7 review remediations (preserve direct/shadowed track paths in `auto_cli.py`, guard `dispatch_gate2_review` against stale append-log `conversation_id` via `start_offset`, forward `profile.models.default_brain_dir`, route repair notice via `DualLogger` and quiet test stderr) [commit: 818260a1]
 
-## Phase 8: Module Compaction, Seam Deepening & Helper Deduplication
+## Phase 8: Module Compaction, Seam Deepening & Helper Deduplication [checkpoint: 7675a235]
 - [x] Task: Compact `profile.py` with table-driven TOML section loaders to eliminate vertical ternary boilerplate (TDD Green phase) [commit: 0eb2f874]
     - [x] Refactor `scripts/conductor-tools/conductor_tools/profile.py` by replacing the repetitive per-field `if "key" in raw else defaults.key` ternary blocks across `_parse_planning`, `_parse_type_check`, `_parse_suites`, `_parse_domains`, `_parse_exempt`, `_parse_paths`, `_parse_supervisor`, `_parse_safety`, and `_parse_models` with table-driven field-extraction helpers (preserving 100% public interface, readable formatting/type annotations, and validation error parity)
     - [x] Run `python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools -p "test_profile.py"` and confirm all tests pass
@@ -121,7 +121,7 @@
 - [x] Task: Deduplicate shared path normalization, task-annotation stripping, and repo-root inference helpers across `parser.py`, `git_scope.py`, `strategy.py`, and `templates.py` (TDD Green phase) [commit: 4acf42ea]
     - [x] Consolidate duplicate path normalization (`parser._normalize_path` and `git_scope.normalize_repo_path`), task-description tag/SHA stripping (`parser` inline regexes and `strategy._strip_exempt_and_sha` into `parser.strip_task_annotations`), and track-to-repo-root ancestor inference (`strategy._default_work_dir` and `templates._infer_repo_root` into `git_scope.infer_repo_root_from_track`), updating callers in `parser.py`, `git_scope.py`, `strategy.py`, and `templates.py`
     - [x] Add unit test assertions in `test_parser.py` and `test_git_scope.py` for `strip_task_annotations` and `infer_repo_root_from_track`, and run `python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools` to confirm all tests pass
-- [ ] Task: Conductor - User Manual Verification 'Phase 8: Module Compaction, Seam Deepening & Helper Deduplication' (Protocol in workflow.md)
+- [x] Task: Conductor - User Manual Verification 'Phase 8: Module Compaction, Seam Deepening & Helper Deduplication' (Protocol in workflow.md) [commit: 7675a235]
 
 ## Phase 9: Python-3.6-Safe CLI Shims, `plan_parser.py` Removal & Integration Smoke Suites
 - [ ] Task: Write failing repo integration smoke tests in `scripts/__tests__/test_generate_prompt.py` and `scripts/__tests__/test_conductor_auto.py` (TDD Red phase)
