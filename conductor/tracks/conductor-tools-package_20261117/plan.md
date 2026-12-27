@@ -142,8 +142,8 @@
 - [x] Task: Create `scripts/conductor-tools/README.md` with CLI guide, `conductor/profile.toml` schema reference, canonical glossary, and design rationale [exempt: docs] [commit: 89ad3146]
     - [x] Document `conductor-prompt` and `conductor-auto` CLI usage, `-C`/`--repo-root`, `--review`, `CONDUCTOR_BRAIN_DIR`/`--brain-dir`, and standalone installation (`pipx`/`uv tool`)
     - [x] Document all 9 `conductor/profile.toml` sections (replace-on-key merge rules & strict validation), canonical tooling glossary, and pre-computation/zero-amnesia design rationale
-- [ ] Task: Synchronize existing project documentation and remove stale `plan_parser.py` / `--full` references [exempt: docs]
-    - [ ] Update `scripts/README.md`, `docs/agents/conductor-auto.md`, `conductor/workflow.md`, and `conductor/docs/implement-prompt.md`
-    - [ ] Update `scripts/agent/CHANGELOG.md` under `## [Unreleased]`
-    - [ ] Verify zero stale references to `plan_parser.py` or `--full` across docs and confirm root `CONTEXT.md` is untouched
+- [x] Task: Synchronize existing project documentation and remove stale `plan_parser.py` / `--full` references [exempt: docs] [commit: 6c9b83f2]
+    - [x] Update `scripts/README.md`, `docs/agents/conductor-auto.md`, `conductor/workflow.md`, and `conductor/docs/implement-prompt.md`
+    - [x] Update `scripts/agent/CHANGELOG.md` under `## [Unreleased]`
+    - [x] Verify zero stale references to `plan_parser.py` or `--full` across docs and confirm root `CONTEXT.md` is untouched
 - [ ] Task: Conductor - User Manual Verification 'Phase 10: Documentation Synchronization' (Protocol in workflow.md)
