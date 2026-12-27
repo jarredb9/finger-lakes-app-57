@@ -124,10 +124,10 @@
 - [x] Task: Conductor - User Manual Verification 'Phase 8: Module Compaction, Seam Deepening & Helper Deduplication' (Protocol in workflow.md) [commit: 7675a235]
 
 ## Phase 9: Python-3.6-Safe CLI Shims, `plan_parser.py` Removal & Integration Smoke Suites
-- [ ] Task: Write failing repo integration smoke tests in `scripts/__tests__/test_generate_prompt.py` and `scripts/__tests__/test_conductor_auto.py` (TDD Red phase)
-    - [ ] Refactor `scripts/__tests__/test_generate_prompt.py` into a concise repo integration smoke suite testing Python 3.6.8 `os.execvp` shim re-exec, CLI flags/output against live `conductor/profile.toml`, and rejection of `--full`
-    - [ ] Refactor `scripts/__tests__/test_conductor_auto.py` into a concise repo integration smoke suite testing Python 3.6.8 `os.execvp` shim re-exec, `--dry-run` / CLI contract against live `conductor/profile.toml`, `TestAgyCliContract` (host `agy` check), and removal of `scripts/agent/plan_parser.py` and `scripts/agent/shell_cmd_parser.py`
-    - [ ] Confirm smoke tests fail against legacy monolithic scripts before shim replacement
+- [x] Task: Write failing repo integration smoke tests in `scripts/__tests__/test_generate_prompt.py` and `scripts/__tests__/test_conductor_auto.py` (TDD Red phase) [commit: a55b97ea]
+    - [x] Refactor `scripts/__tests__/test_generate_prompt.py` into a concise repo integration smoke suite testing Python 3.6.8 `os.execvp` shim re-exec, CLI flags/output against live `conductor/profile.toml`, and rejection of `--full`
+    - [x] Refactor `scripts/__tests__/test_conductor_auto.py` into a concise repo integration smoke suite testing Python 3.6.8 `os.execvp` shim re-exec, `--dry-run` / CLI contract against live `conductor/profile.toml`, `TestAgyCliContract` (host `agy` check), and removal of `scripts/agent/plan_parser.py` and `scripts/agent/shell_cmd_parser.py`
+    - [x] Confirm smoke tests fail against legacy monolithic scripts before shim replacement
 - [ ] Task: Convert `generate-prompt.py` & `conductor-auto.py` to Python-3.6-safe shims and delete `plan_parser.py` (TDD Green phase)
     - [ ] Replace `scripts/agent/generate-prompt.py` with a thin Python-3.6-safe executable shim (`os.execvp` to `python3.12`/`python3.11`, bootstrapping `scripts/conductor-tools` onto `sys.path`, calling `conductor_tools.prompt_cli:main`, no `_ShimModuleProxy`)
     - [ ] Replace `scripts/agent/conductor-auto.py` with a thin Python-3.6-safe executable shim (`os.execvp` to `python3.12`/`python3.11`, bootstrapping `scripts/conductor-tools` onto `sys.path`, calling `conductor_tools.auto_cli:main`, no `_ShimModuleProxy`)
