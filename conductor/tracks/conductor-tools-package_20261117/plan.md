@@ -123,7 +123,7 @@
     - [x] Add unit test assertions in `test_parser.py` and `test_git_scope.py` for `strip_task_annotations` and `infer_repo_root_from_track`, and run `python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools` to confirm all tests pass
 - [x] Task: Conductor - User Manual Verification 'Phase 8: Module Compaction, Seam Deepening & Helper Deduplication' (Protocol in workflow.md) [commit: 7675a235]
 
-## Phase 9: Python-3.6-Safe CLI Shims, `plan_parser.py` Removal & Integration Smoke Suites
+## Phase 9: Python-3.6-Safe CLI Shims, `plan_parser.py` Removal & Integration Smoke Suites [checkpoint: e56f79a8]
 - [x] Task: Write failing repo integration smoke tests in `scripts/__tests__/test_generate_prompt.py` and `scripts/__tests__/test_conductor_auto.py` (TDD Red phase) [commit: a55b97ea]
     - [x] Refactor `scripts/__tests__/test_generate_prompt.py` into a concise repo integration smoke suite testing Python 3.6.8 `os.execvp` shim re-exec, CLI flags/output against live `conductor/profile.toml`, and rejection of `--full`
     - [x] Refactor `scripts/__tests__/test_conductor_auto.py` into a concise repo integration smoke suite testing Python 3.6.8 `os.execvp` shim re-exec, `--dry-run` / CLI contract against live `conductor/profile.toml`, `TestAgyCliContract` (host `agy` check), and removal of `scripts/agent/plan_parser.py` and `scripts/agent/shell_cmd_parser.py`
@@ -136,7 +136,7 @@
 - [x] Task: Update `package.json` scripts (`conductor:prompt`, `conductor:auto`, `test:conductor-tools`, `test:agent:all`) [exempt: infra] [commit: 121c8971]
     - [x] Keep `"conductor:prompt": "python3 scripts/agent/generate-prompt.py"`, add `"conductor:auto": "python3 scripts/agent/conductor-auto.py"` and `"test:conductor-tools": "python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools"`, and include `test:conductor-tools` in `test:agent:all`
     - [x] Run `npm run test:agent:all` and confirm all portable, integration smoke, and `agent-resolve` tests pass
-- [ ] Task: Conductor - User Manual Verification 'Phase 9: Python-3.6-Safe CLI Shims, plan_parser.py Removal & Integration Smoke Suites' (Protocol in workflow.md)
+- [x] Task: Conductor - User Manual Verification 'Phase 9: Python-3.6-Safe CLI Shims, plan_parser.py Removal & Integration Smoke Suites' (Protocol in workflow.md) [commit: e56f79a8]
 
 ## Phase 10: Documentation Synchronization
 - [ ] Task: Create `scripts/conductor-tools/README.md` with CLI guide, `conductor/profile.toml` schema reference, canonical glossary, and design rationale [exempt: docs]
