@@ -90,6 +90,9 @@
     - [x] Run `python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools` and confirm all Phase 6 tests pass
 - [x] Task: Conductor - User Manual Verification 'Phase 6: Post-Turn Supervisor Verification Gates' (Protocol in workflow.md) [commit: 2dbabfd8]
 
+### Phase: Review Fixes
+- [x] Task: Apply Phase 6 review remediations (gate `verify_task_execution` type-check by `[type_check].extensions` with single blueprint parse, include command `stderr`/`stdout` in `_run_checked_command` errors, prune vendor/VCS dirs in `_is_expected_red_target_module`, pass `test_cmds` cleanly to `verify_green_task` + guard checkpoints, phase-scope `revert_false_task_completion` with all SHA formats, restore `re.IGNORECASE` failure markers) [commit: 311de0d7]
+
 ## Phase 7: Turn Orchestrator & `conductor-auto` CLI
 - [ ] Task: Write failing unit tests for `orchestrator.py` (TDD Red phase)
     - [ ] Create `scripts/conductor-tools/tests/test_orchestrator.py` testing `dispatch_tier1_planning`, `dispatch_tier2_execution` (including 1 bounded `--auto-recover` verification repair turn logging to `logs/phase-<P>-task-<T>-repair.log` with `PromptMode.RECOVERY` context, post-repair `check_working_tree_cleanliness`, `ProcessExecutionError` propagation without `[x]` revert on non-zero repair exit, and calling `supervisor.revert_false_task_completion` on persistent `SupervisorInvariantError`), `dispatch_recovery_turn`, `dispatch_verification_repair_turn`, `dispatch_gate1_checkpoint`, `dispatch_gate2_review`, and skip-gate predicates via in-process `templates.generate_turn_prompt()`
