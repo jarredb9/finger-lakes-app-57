@@ -36,18 +36,23 @@ Execution Directives (Seam-Bounded & Empirically Verified):
 
 ### CLI Prompt Generator (Instant Copy-Paste)
 
-You can generate and copy these prompts instantly using `scripts/agent/generate-prompt.py`:
+You can generate and copy these prompts instantly using `npm run conductor:prompt` (or the standalone `conductor-prompt` entrypoint), backed by `scripts/conductor-tools/` via the thin Python-3.6-safe `scripts/agent/generate-prompt.py` shim. See [scripts/conductor-tools/README.md](../../scripts/conductor-tools/README.md) and [docs/agents/conductor-auto.md](../../docs/agents/conductor-auto.md) for full CLI options and unattended multi-task execution.
 
 ```bash
 # Auto-detect active track and next pending task:
-python3 scripts/agent/generate-prompt.py
+npm run conductor:prompt
 
-# Specify Phase and Task for active track:
-python3 scripts/agent/generate-prompt.py 3 1
+# Specify Phase and Task for active track (or pass -C / --repo-root for another repo):
+npm run conductor:prompt -- 3 1
+conductor-prompt -C /path/to/repo 3 1 --red     # Force TDD Red phase
+conductor-prompt -C /path/to/repo 3 2 --green   # Force TDD Green phase
 
 # Copy directly to clipboard:
-python3 scripts/agent/generate-prompt.py 3 1 --copy-plan   # Copies Plan prompt
-python3 scripts/agent/generate-prompt.py 3 1 --copy-exec   # Copies Exec prompt
+npm run conductor:prompt -- 3 1 --copy-plan     # Copies Plan prompt
+npm run conductor:prompt -- 3 1 --copy-exec     # Copies Exec prompt
+
+# Generate a Phase Review remediation prompt:
+npm run conductor:prompt -- 3 --review --report-path conductor/tracks/<track>/phase-3-review.md
 ```
 
 ### Phase Checkpoint Invocation (Warm or Cold Session)

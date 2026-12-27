@@ -9,7 +9,8 @@ This directory contains build, test, container, database, CI, and AI agent autom
 ```text
 scripts/
 ├── agent-resolve/          # Autonomous issue resolution harness
-├── agent/                  # Conductor prompt generation & session observability
+├── conductor-tools/        # Portable zero-dependency Conductor prompt & auto-runner package
+├── agent/                  # Thin Python-3.6-safe CLI shims & session observability
 ├── ci/                     # CI workflow simulation & telemetry
 ├── containers/             # Rootless Podman container runners (RHEL 8 / glibc compatibility)
 ├── db/                     # Supabase database seeding, enrichment, audits, and RPC diagnostics
@@ -67,19 +68,37 @@ scripts/agent-resolve/
   * **Stage 3: Green Phase Implementation (`stage_3_green`)**: Two-tier fuzzy search/replace patching, iterative test feedback, and mandatory full regression gate (`npm test` and `npm run type-check`).
 * **Developer Testing Workflows**:
   * `npm run test:agent`: Runs modular unit and integration test suites in `scripts/agent-resolve/tests/`.
-  * `npm run test:agent:all`: Dual execution of legacy regression tests (`scripts/__tests__/test_patch_engine.py`) and modular test suites.
+  * `npm run test:agent:all`: Runs portable `conductor-tools` tests (`npm run test:conductor-tools`), repository script tests (`scripts/__tests__`), and modular `agent-resolve` tests (`npm run test:agent`) in sequence.
   * CLI shim direct invocation: `python3.12 scripts/agent-resolve/agent-resolve.py --help` or console script `agent-resolve`.
 
-### 5. `agent/` (Agent Tooling & Observability)
-* **`generate-prompt.py`**: Generates optimized Planner and Executor prompts for Conductor tracks (`npm run conductor:prompt`).
+### 5. `conductor-tools/` (Portable Conductor Automation Package)
+Zero-dependency Python (`>= 3.11`) package providing deterministic prompt generation and unattended multi-task track execution, configured declaratively via `conductor/profile.toml`. See [`scripts/conductor-tools/README.md`](./conductor-tools/README.md) for full CLI usage, profile schema, and standalone installation (`pipx` / `uv tool`).
+
+```text
+scripts/conductor-tools/
+├── pyproject.toml              # PEP 621 metadata & conductor-prompt / conductor-auto entrypoints
+├── README.md                   # CLI guide, profile schema, glossary & design rationale
+├── conductor_tools/            # Core modular package (models, profile, parser, strategy,
+│                               # _shell_cmd, templates, git_scope, process, supervisor,
+│                               # orchestrator, prompt_cli, auto_cli)
+└── tests/                      # Self-contained synthetic-fixture unit tests
+```
+
+* **`npm run test:conductor-tools`**: Runs `python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools`.
+
+### 6. `agent/` (CLI Shims & Session Observability)
+* **`generate-prompt.py`**: Thin Python-3.6-safe executable shim (`os.execvp`) delegating to `conductor_tools.prompt_cli:main` (`npm run conductor:prompt`).
+* **`conductor-auto.py`**: Thin Python-3.6-safe executable shim (`os.execvp`) delegating to `conductor_tools.auto_cli:main` (`npm run conductor:auto`).
 * **`inspect-session.mjs` / `inspect-session.sh`**: CLI session inspector for Antigravity-CLI transcript logs (`npm run session:inspect`).
 
-### 6. `dev/` (Workstation Utilities)
+### 7. `dev/` (Workstation Utilities)
 * **`chrome-webgl.sh`**: Launches Google Chrome with SwiftShader software WebGL flags for testing map render fallback modes on headless or non-GPU machines.
 
-### 7. `__tests__/` (Script Unit & Regression Tests)
+### 8. `__tests__/` (Script Unit & Regression Tests)
 * **`run-container.test.sh`**: Verifies CLI argument parsing, zero-argument safety, and volume masking regression tests across container runners.
 * **`test_patch_engine.py`**: Unit tests for the search/replace patch engine and safe path traversal resolution.
+* **`test_generate_prompt.py`**: Repo integration smoke suite verifying the `generate-prompt.py` shim re-exec and CLI contract against live `conductor/profile.toml`.
+* **`test_conductor_auto.py`**: Repo integration smoke suite verifying the `conductor-auto.py` shim re-exec, `--dry-run` / CLI contract against live `conductor/profile.toml`, and `agy` CLI contract.
 
 ---
 
@@ -88,5 +107,5 @@ scripts/agent-resolve/
 All scripts should be invoked via their domain paths or their `package.json` script hooks:
 * Container runners: `npm run test:container`, `npm run dev:container`, `npm run build:container` or `./scripts/containers/run-*.sh`
 * Database operations: `npm run db:populate`, `npm run db:audit` or `npx tsx scripts/db/<script>.ts`
-* AI & Conductor tools: `npm run conductor:prompt`, `npm run session:inspect` or `python3 scripts/agent/<script>.py`
+* AI & Conductor tools: `npm run conductor:prompt`, `npm run conductor:auto`, `npm run test:conductor-tools`, `npm run session:inspect`, or `python3 scripts/agent/<script>.py`
 

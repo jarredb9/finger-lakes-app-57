@@ -153,24 +153,28 @@ When authoring or updating `plan.md` for a track, follow these structural rules 
    - **End of Feature Phase:** Place a single `[exempt: docs]` task at the end of a feature phase when the documentation change is small and tightly coupled to that phase (e.g., updating a single section in `CONTEXT.md`, adding an ADR, or updating a feature README).
    - **Dedicated Final Documentation Phase:** Place `[exempt: docs]` tasks in a dedicated final documentation phase when the deliverables are substantial (e.g., authoring new operational guides, multi-file documentation updates, or end-to-end `--dry-run` validation). Isolating heavy docs work into its own phase keeps feature reviews focused and enables the docs-only fast-path.
 3. **Non-TDD `[exempt: <category>]` Taxonomy & `[exempt: docs]` Fast-Path:**
+   - Exempt categories and their verification commands are declaratively configured in [`conductor/profile.toml`](./profile.toml) under `[exempt.*]`; undeclared categories fail fast during prompt generation and supervisor verification.
    - Tasks that do not involve testable logic must append an explicit `[exempt: <category>]` tag to the task line in `plan.md`:
      - `[exempt: ui]` / `[exempt: styling]` — verified via `npm run build` (`style(...)` commit).
      - `[exempt: infra]` / `[exempt: scripts]` — verified via `npm run lint` (`chore(...)` commit).
      - `[exempt: types]` — verified via `npm run type-check` (`types(...)` commit).
      - `[exempt: docs]` — verified via `git diff --name-only` asserting non-empty `.md`/`.markdown` changes (`docs(...)` commit).
-   - **`[exempt: docs]` Tier 1 / Gate 2 Fast-Path:** Under `conductor-auto.py`, `[exempt: docs]` tasks automatically skip Tier 1 blueprint generation (`phase-X-task-Y-plan.md`) and execute directly from `plan.md` and `spec.md` via `generate-prompt.py --exec --skip-plan` (overridable with `--force-plan`). If every active non-checkpoint task in a phase is `[exempt: docs]`, Gate 1 defaults verification to `git diff --name-only` and Gate 2 (`/conductor:review`) is automatically skipped unless `--force-review` is specified.
+   - **`[exempt: docs]` Tier 1 / Gate 2 Fast-Path:** Under `conductor-auto`, `[exempt: docs]` tasks automatically skip Tier 1 blueprint generation (`phase-X-task-Y-plan.md`) and execute directly from `plan.md` and `spec.md` (overridable with `--force-plan`). If every active non-checkpoint task in a phase is `[exempt: docs]`, Gate 1 defaults verification to `git diff --name-only` and Gate 2 (`/conductor:review`) is automatically skipped unless `--force-review` is specified.
 
 ### Unattended Multi-Task Execution & Prompt Generation
 
-Conductor tracks support two complementary execution workflows:
+Conductor tracks are automated by the portable zero-dependency `conductor-tools` package (`scripts/conductor-tools/`), configured declaratively via [`conductor/profile.toml`](./profile.toml) and exposed through thin Python-3.6-safe shims in `scripts/agent/`:
 
-1. **Manual Single-Turn Prompt Generation (`scripts/agent/generate-prompt.py`):**
-   - Generates zero-amnesia prompts for individual Planning (`--plan`), Execution (`--exec`), Recovery (`--recovery`), or Checkpoint (`--checkpoint`) turns to paste or pipe into interactive `agy` sessions.
-   - Use `--copy-plan` / `--copy-exec` for clipboard dispatch or `--red` / `--green` to force a specific TDD phase.
-2. **Unattended Multi-Task Runner (`scripts/agent/conductor-auto.py`):**
+1. **Manual Single-Turn Prompt Generation (`npm run conductor:prompt` / `conductor-prompt`):**
+   - Backed by `scripts/agent/generate-prompt.py` delegating to `conductor_tools.prompt_cli:main`.
+   - Generates zero-amnesia prompts for individual Planning (`--plan`), Execution (`--exec`), Recovery (`--recovery`), Checkpoint (`--checkpoint`), or Review (`--review`) turns to paste or pipe into interactive `agy` sessions.
+   - Use `-C` / `--repo-root <dir>` for cross-repo execution, `--copy-plan` / `--copy-exec` for clipboard dispatch, or `--red` / `--green` to force a specific TDD phase. (The deprecated composite TDD prompt flag has been removed; run Red and Green tasks separately.)
+2. **Unattended Multi-Task Runner (`npm run conductor:auto` / `conductor-auto`):**
+   - Backed by `scripts/agent/conductor-auto.py` delegating to `conductor_tools.auto_cli:main`.
    - Executes all pending tasks in the active phase sequentially via `agy --print` (`Tier 1 Plan -> Tier 2 Exec -> Post-Exec Supervisor Verification -> Gate 1 Unattended Checkpoint -> Gate 2 Unattended Review`), halting cleanly at phase boundaries or on invariant violations.
-   - Uses composable `gemini-4-hydrogen` (Pool A) role defaults (`plan=high`, `exec=high`, `checkpoint=medium`, `review=high`), streams dual logs to `conductor/tracks/<track>/logs/`, and exits with code `2` (plus an `agy --conversation <id>` resume command) if Gate 2 detects `Critical` or `High` findings.
-   - See [docs/agents/conductor-auto.md](../docs/agents/conductor-auto.md) for full architecture, CLI flags, exit codes, model matrix overrides, and fast-path details.
+   - Supports `-C` / `--repo-root <dir>` for `.git`-boundary-guarded workspace selection and `--brain-dir <dir>` (`CONDUCTOR_BRAIN_DIR`) for Gate 2 transcript snapshotting.
+   - Uses composable `gemini-4-hydrogen` (Pool A) role defaults from `conductor/profile.toml` (`plan=high`, `exec=high`, `checkpoint=medium`, `review=high`), streams dual logs to `conductor/tracks/<track>/logs/`, and exits with code `2` (plus an `agy --conversation <id>` resume command) if Gate 2 detects `Critical` or `High` findings.
+   - See [scripts/conductor-tools/README.md](../scripts/conductor-tools/README.md) and [docs/agents/conductor-auto.md](../docs/agents/conductor-auto.md) for full architecture, profile schema, CLI flags, exit codes, and model matrix overrides.
 
 ### Quality Gates
 
