@@ -687,7 +687,7 @@ class TestStage1Plan(unittest.TestCase):
             plan_markdown="# Plan",
         )
         fake_context = (
-            "### REPOSITORY DOMAIN MODEL (CONTEXT.md):\nDomain Model Rules\n\n"
+            "### REPOSITORY DOMAIN MODEL (GLOSSARY.md):\nDomain Model Rules\n\n"
             "### ARCHITECTURAL RULES & STANDARDS (AGENTS.md):\nAgent Standards"
         )
         with patch.object(
@@ -708,7 +708,7 @@ class TestStage1Plan(unittest.TestCase):
         self.assertNotIn("42", first_line)
         self.assertNotIn("Prompt Caching Optimization", first_line)
 
-        pos_context = prompt.find("### REPOSITORY DOMAIN MODEL (CONTEXT.md):")
+        pos_context = prompt.find("### REPOSITORY DOMAIN MODEL (GLOSSARY.md):")
         pos_agents = prompt.find("### ARCHITECTURAL RULES & STANDARDS (AGENTS.md):")
         pos_issue = prompt.find("Issue #42")
 
@@ -1285,7 +1285,7 @@ class TestStage2Red(unittest.TestCase):
 
     def test_stage_2_prompt_places_static_guidelines_and_role_header_at_prefix(self) -> None:
         (self.root / "task-plan.md").write_text("# Plan", encoding="utf-8")
-        (self.root / "CONTEXT.md").write_text("# Domain Context\nFinger Lakes Winery Planner", encoding="utf-8")
+        (self.root / "GLOSSARY.md").write_text("# Domain Context\nFinger Lakes Winery Planner", encoding="utf-8")
         (self.root / "AGENTS.md").write_text("# Agent Rules\nRule 1: Always test", encoding="utf-8")
         bp = BlueprintPlan(
             scope="winery",
@@ -1325,7 +1325,7 @@ class TestStage2Red(unittest.TestCase):
         self.assertNotIn("42", first_line)
         self.assertNotIn("Prompt caching prefix", first_line)
 
-        pos_context = prompt.find("### REPOSITORY DOMAIN MODEL (CONTEXT.md):")
+        pos_context = prompt.find("### REPOSITORY DOMAIN MODEL (GLOSSARY.md):")
         pos_agents = prompt.find("### ARCHITECTURAL RULES & STANDARDS (AGENTS.md):")
         pos_issue = prompt.find("Issue #42")
         pos_blueprint = prompt.find("ARCHITECTURAL BLUEPRINT")
@@ -2416,7 +2416,7 @@ class TestStage3Green(unittest.TestCase):
 
     def test_stage_3_prompt_places_static_guidelines_and_role_header_at_prefix(self) -> None:
         (self.root / "task-plan.md").write_text("# Plan", encoding="utf-8")
-        (self.root / "CONTEXT.md").write_text("# Domain Context\nFinger Lakes Winery Planner", encoding="utf-8")
+        (self.root / "GLOSSARY.md").write_text("# Domain Context\nFinger Lakes Winery Planner", encoding="utf-8")
         (self.root / "AGENTS.md").write_text("# Agent Rules\nRule 1: Always test", encoding="utf-8")
         test_file = self.root / "lib" / "__tests__" / "sample.test.ts"
         test_file.parent.mkdir(parents=True, exist_ok=True)
@@ -2470,7 +2470,7 @@ class TestStage3Green(unittest.TestCase):
         self.assertNotIn("42", first_line)
         self.assertNotIn("Prompt caching prefix", first_line)
 
-        pos_context = prompt.find("### REPOSITORY DOMAIN MODEL (CONTEXT.md):")
+        pos_context = prompt.find("### REPOSITORY DOMAIN MODEL (GLOSSARY.md):")
         pos_agents = prompt.find("### ARCHITECTURAL RULES & STANDARDS (AGENTS.md):")
         pos_issue = prompt.find("Issue #42")
         pos_blueprint = prompt.find("ARCHITECTURAL BLUEPRINT")
