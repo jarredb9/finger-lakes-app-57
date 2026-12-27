@@ -93,7 +93,7 @@
 ### Phase: Review Fixes
 - [x] Task: Apply Phase 6 review remediations (gate `verify_task_execution` type-check by `[type_check].extensions` with single blueprint parse, include command `stderr`/`stdout` in `_run_checked_command` errors, prune vendor/VCS dirs in `_is_expected_red_target_module`, pass `test_cmds` cleanly to `verify_green_task` + guard checkpoints, phase-scope `revert_false_task_completion` with all SHA formats, restore `re.IGNORECASE` failure markers) [commit: 311de0d7]
 
-## Phase 7: Turn Orchestrator & `conductor-auto` CLI
+## Phase 7: Turn Orchestrator & `conductor-auto` CLI [checkpoint: b3ad5c64]
 - [x] Task: Write failing unit tests for `orchestrator.py` (TDD Red phase) [commit: 22e7023a]
     - [x] Create `scripts/conductor-tools/tests/test_orchestrator.py` testing `dispatch_tier1_planning`, `dispatch_tier2_execution` (including 1 bounded `--auto-recover` verification repair turn logging to `logs/phase-<P>-task-<T>-repair.log` with `PromptMode.RECOVERY` context, post-repair `check_working_tree_cleanliness`, `ProcessExecutionError` propagation without `[x]` revert on non-zero repair exit, and calling `supervisor.revert_false_task_completion` on persistent `SupervisorInvariantError`), `dispatch_recovery_turn`, `dispatch_verification_repair_turn`, `dispatch_gate1_checkpoint`, `dispatch_gate2_review`, and skip-gate predicates via in-process `templates.generate_turn_prompt()`
     - [x] Run `python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools -p "test_orchestrator.py"` and confirm expected failures
@@ -106,7 +106,7 @@
 - [x] Task: Implement `auto_cli.py` (TDD Green phase) [commit: a1d39a24]
     - [x] Implement `scripts/conductor-tools/conductor_tools/auto_cli.py` with `-C`/`--repo-root`, `--brain-dir`, non-zero error on `--task <checkpoint_num>`, and full CLI parity (without `--unattended`), delegating turn execution to `orchestrator`, model config to `process.resolve_model_config`, and workspace/track resolution to `git_scope` / `parser` 
     - [x] Run `python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools` and confirm all Phase 7 tests pass
-- [ ] Task: Conductor - User Manual Verification 'Phase 7: Turn Orchestrator & conductor-auto CLI' (Protocol in workflow.md)
+- [x] Task: Conductor - User Manual Verification 'Phase 7: Turn Orchestrator & conductor-auto CLI' (Protocol in workflow.md) [commit: b3ad5c64]
 
 ## Phase 8: Module Compaction, Seam Deepening & Helper Deduplication
 - [ ] Task: Compact `profile.py` with table-driven TOML section loaders to eliminate vertical ternary boilerplate (TDD Green phase)
