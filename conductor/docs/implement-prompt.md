@@ -51,7 +51,7 @@ conductor-prompt -C /path/to/repo 3 2 --green   # Force TDD Green phase
 npm run conductor:prompt -- 3 1 --copy-plan     # Copies Plan prompt
 npm run conductor:prompt -- 3 1 --copy-exec     # Copies Exec prompt
 
-# Generate a Phase Review remediation prompt:
+# Generate a Gate 2 Phase Review prompt:
 npm run conductor:prompt -- 3 --review --report-path conductor/tracks/<track>/phase-3-review.md
 ```
 

@@ -79,8 +79,8 @@ scripts/conductor-tools/
 ├── pyproject.toml              # PEP 621 metadata & conductor-prompt / conductor-auto entrypoints
 ├── README.md                   # CLI guide, profile schema, glossary & design rationale
 ├── conductor_tools/            # Core modular package (models, profile, parser, strategy,
-│                               # _shell_cmd, templates, git_scope, process, supervisor,
-│                               # orchestrator, prompt_cli, auto_cli)
+│                               # _shell_cmd, templates, git_scope, streaming, process,
+│                               # supervisor, orchestrator, prompt_cli, auto_cli)
 └── tests/                      # Self-contained synthetic-fixture unit tests
 ```
 

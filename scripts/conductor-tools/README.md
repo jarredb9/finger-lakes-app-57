@@ -294,7 +294,7 @@ Category keys are normalized to lowercase; duplicates after normalization raise 
 | `full_suite_keywords` | `list[str]` | 8 built-in keywords (`"full automated"`, `"full test suite"`, `"full regression"`, `"regression test execution"`, `"regression verification"`, `"type verification"`, `"quality gates"`, `"repository-wide verification"`) | Triggers full-suite runs |
 | `conventional_commit_types` | `list[str]` | `["feat", "fix", "test", "refactor", "perf", "style", "chore", "docs", "types", "conductor"]` | Allowed commit types |
 | `required_note_fields` | `list[str]` | `["Task:", "Summary:", "Files:", "Rationale:"]` | Required git note headers |
-| `review_severity_pattern` | `str` | `'^###\s+\[?(Critical\|High)(?:\]\|(?=$│[\s:]))'` | Compilable regex for blocking findings |
+| `review_severity_pattern` | `str` | `'^###\s+\[?(Critical\|High)(?:\]\|(?=$\|[\s:]))'` | Compilable regex for blocking findings |
 | `default_timeout_seconds` | `float` | `1800.0` | Finite, `> 0` |
 | `default_heartbeat_interval` | `float` | `30.0` | Finite, `> 0` |
 
