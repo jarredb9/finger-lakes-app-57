@@ -542,6 +542,60 @@ describe('standardizeWineryData', () => {
         expect(result?.outdoor_seating).toBe(true);
         expect(result?.has_ev_charging).toBe(true);
       });
+
+      it('resets stale cached false allows_dogs to null when enriched revalidation returns explicit null', () => {
+        const existingStale: Winery = {
+          ...createMockWinery({
+            id: 'ChIJ_toast_winery' as any,
+            dbId: 15504 as any,
+            name: 'Toast Winery',
+          }),
+          enrichment_tier: 'enriched',
+          allows_dogs: false,
+        };
+
+        const enrichedRevalidation = {
+          id: existingStale.id,
+          dbId: existingStale.dbId,
+          name: existingStale.name,
+          latitude: existingStale.latitude,
+          longitude: existingStale.longitude,
+          enrichment_tier: 'enriched',
+          allows_dogs: null,
+        };
+
+        const result = standardizeWineryData(enrichedRevalidation, existingStale);
+
+        expect(result).not.toBeNull();
+        expect(result?.allows_dogs).toBeNull();
+      });
+
+      it('preserves existing true allows_dogs when basic tier payload returns null', () => {
+        const existingEnriched: Winery = {
+          ...createMockWinery({
+            id: 'ChIJ_dog_friendly_winery' as any,
+            dbId: 15505 as any,
+            name: 'Dog Friendly Winery',
+          }),
+          enrichment_tier: 'enriched',
+          allows_dogs: true,
+        };
+
+        const basicPayload = {
+          id: existingEnriched.id,
+          dbId: existingEnriched.dbId,
+          name: existingEnriched.name,
+          latitude: existingEnriched.latitude,
+          longitude: existingEnriched.longitude,
+          enrichment_tier: 'basic',
+          allows_dogs: null,
+        };
+
+        const result = standardizeWineryData(basicPayload, existingEnriched);
+
+        expect(result).not.toBeNull();
+        expect(result?.allows_dogs).toBe(true);
+      });
     });
 
     describe('Rating and review count mapping', () => {
