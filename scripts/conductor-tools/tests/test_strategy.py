@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from conductor_tools import _shell_cmd, strategy as strategy_mod
 from conductor_tools.models import (
     ConductorError,
     PhaseCheckpointContext,
@@ -254,6 +255,69 @@ def _make_track_plan(
         plan_path=plan_path,
         phases=phases,
     )
+
+
+class TestShellCmdSeamExports(unittest.TestCase):
+    """Verify `_shell_cmd` ownership, `__all__` completeness, and identity re-exports in `strategy`."""
+
+    EXPECTED_SEAM_EXPORTS = frozenset(
+        {
+            "BLOCKED_ENV_VARS",
+            "ENV_ASSIGNMENT_RE",
+            "ParsedCommand",
+            "filter_idempotent_verification_cmd",
+            "has_leading_env_assignment",
+            "is_cd_segment",
+            "is_executable_subtask_cmd",
+            "is_static_analysis_cmd",
+            "is_type_check_cmd",
+            "parse_verification_commands",
+            "split_unquoted_and_chains",
+            "strip_leading_env_assignments",
+            "strip_static_analysis_segments",
+            "strip_trailing_cd_segments",
+        }
+    )
+
+    def test_shell_cmd_all_and_strategy_identity_reexports(self) -> None:
+        self.assertEqual(set(_shell_cmd.__all__), self.EXPECTED_SEAM_EXPORTS)
+        for name in _shell_cmd.__all__:
+            self.assertIn(name, strategy_mod.__all__)
+            self.assertIs(getattr(strategy_mod, name), getattr(_shell_cmd, name))
+
+    def test_module_ownership(self) -> None:
+        owned_callables = [
+            name for name in _shell_cmd.__all__ if callable(getattr(_shell_cmd, name))
+        ]
+        self.assertEqual(len(owned_callables), 12)
+        for name in owned_callables:
+            self.assertEqual(getattr(_shell_cmd, name).__module__, "conductor_tools._shell_cmd")
+
+        for name in (
+            "classify_task_mode",
+            "classify_phase_domain",
+            "collect_phase_checkpoint_context",
+            "infer_verification_strategy",
+        ):
+            self.assertEqual(getattr(strategy_mod, name).__module__, "conductor_tools.strategy")
+
+    def test_direct_seam_smoke_execution(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parsed = _shell_cmd.parse_verification_commands("FOO=1 pytest -q", root)
+            self.assertEqual(len(parsed), 1)
+            self.assertEqual(parsed[0].argv, ("pytest", "-q"))
+            self.assertEqual(parsed[0].env_overrides, {"FOO": "1"})
+            self.assertEqual(parsed[0].cwd, root.resolve())
+
+        self.assertEqual(
+            _shell_cmd.filter_idempotent_verification_cmd("pytest -q && git commit -m x"),
+            "pytest -q",
+        )
+        self.assertEqual(
+            _shell_cmd.strip_static_analysis_segments("eslint . && pytest -q"),
+            "pytest -q",
+        )
 
 
 class TestShellCommandSplittingAndParsing(unittest.TestCase):
