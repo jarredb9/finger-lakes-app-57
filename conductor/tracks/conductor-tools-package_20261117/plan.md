@@ -64,9 +64,9 @@
 - [x] Task: Conductor - User Manual Verification 'Phase 4: Prompt Templates & conductor-prompt CLI' (Protocol in workflow.md) [commit: cd652a44]
 
 ## Phase 5: Streaming Telemetry, Subprocess Adapter & Model Matrix
-- [ ] Task: Write failing unit tests for `streaming.py` (TDD Red phase)
-    - [ ] Create `scripts/conductor-tools/tests/test_streaming.py` testing `DualLogger`, `_StreamJsonTracker`, `_TurnOutputSink`, NDJSON `conversation_id` extraction, and brain directory snapshotting with `CONDUCTOR_BRAIN_DIR` override (reusing `models.TurnStreamConfig` without redeclaring models)
-    - [ ] Run `python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools -p "test_streaming.py"` and confirm expected failures
+- [x] Task: Write failing unit tests for `streaming.py` (TDD Red phase) [commit: cc5a557a]
+    - [x] Create `scripts/conductor-tools/tests/test_streaming.py` testing `DualLogger`, `_StreamJsonTracker`, `_TurnOutputSink`, NDJSON `conversation_id` extraction, and brain directory snapshotting with `CONDUCTOR_BRAIN_DIR` override (reusing `models.TurnStreamConfig` without redeclaring models)
+    - [x] Run `python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools -p "test_streaming.py"` and confirm expected failures
 - [ ] Task: Implement `streaming.py` (TDD Green phase)
     - [ ] Implement `scripts/conductor-tools/conductor_tools/streaming.py` with configurable `brain_dir`, importing `TurnStreamConfig` from `conductor_tools.models` and keeping the module focused strictly on dual-stream logging, NDJSON event tracking, and brain snapshotting (target <= 450 LOC)
     - [ ] Run `test_streaming.py` and confirm all tests pass
