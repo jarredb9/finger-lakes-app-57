@@ -70,9 +70,9 @@
 - [x] Task: Implement `streaming.py` (TDD Green phase) [commit: 5c8d9a1a]
     - [x] Implement `scripts/conductor-tools/conductor_tools/streaming.py` with configurable `brain_dir`, importing `TurnStreamConfig` from `conductor_tools.models` and keeping the module focused strictly on dual-stream logging, NDJSON event tracking, and brain snapshotting (target <= 450 LOC)
     - [x] Run `test_streaming.py` and confirm all tests pass
-- [ ] Task: Write failing unit tests for `process.py` (TDD Red phase)
-    - [ ] Create `scripts/conductor-tools/tests/test_process.py` testing `build_agy_command` flag ordering, `run_agy_turn`, `_drain_stdout_select`, removal of dead `proc.stdin.write` path, process-group SIGTERM/SIGKILL termination, `parse_timeout`, `format_resume_command`, and 4-tier `resolve_model_config` (`--<role>-model` > `CONDUCTOR_<ROLE>_MODEL` > `--model-family`/`CONDUCTOR_MODEL_FAMILY` + `efforts` > `profile.models`)
-    - [ ] Run `python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools -p "test_process.py"` and confirm expected failures
+- [x] Task: Write failing unit tests for `process.py` (TDD Red phase) [commit: 6e2af837]
+    - [x] Create `scripts/conductor-tools/tests/test_process.py` testing `build_agy_command` flag ordering, `run_agy_turn`, `_drain_stdout_select`, removal of dead `proc.stdin.write` path, process-group SIGTERM/SIGKILL termination, `parse_timeout`, `format_resume_command`, and 4-tier `resolve_model_config` (`--<role>-model` > `CONDUCTOR_<ROLE>_MODEL` > `--model-family`/`CONDUCTOR_MODEL_FAMILY` + `efforts` > `profile.models`)
+    - [x] Run `python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools -p "test_process.py"` and confirm expected failures
 - [ ] Task: Implement `process.py` (TDD Green phase)
     - [ ] Implement `scripts/conductor-tools/conductor_tools/process.py` without dead `proc.stdin.write` code and with 4-tier `resolve_model_config`, delegating all stream/NDJSON tracking to `conductor_tools.streaming` with zero duplicated stream-decoding logic (target <= 350 LOC)
     - [ ] Run `python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools` and confirm all Phase 5 tests pass
