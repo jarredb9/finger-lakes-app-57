@@ -653,6 +653,11 @@ class TestParseTestFailureMarkers(unittest.TestCase):
             # Package inside a test directory only
             (work_dir / "tests" / "helper_pkg").mkdir(parents=True)
             (work_dir / "tests" / "helper_pkg" / "__init__.py").write_text("", encoding="utf-8")
+            # Packages inside vendor/virtualenv/VCS directories must be pruned
+            (work_dir / "node_modules" / "vendor_pkg").mkdir(parents=True)
+            (work_dir / "node_modules" / "vendor_pkg" / "__init__.py").write_text("", encoding="utf-8")
+            (work_dir / ".venv" / "lib" / "site_pkg").mkdir(parents=True)
+            (work_dir / ".venv" / "lib" / "site_pkg" / "__init__.py").write_text("", encoding="utf-8")
 
             profile = RepoProfile(
                 paths=PathRules(
@@ -696,6 +701,23 @@ class TestParseTestFailureMarkers(unittest.TestCase):
                 profile=profile,
             )
             self.assertFalse(ok)
+
+            # Rejected: packages inside node_modules/ or .venv/ are pruned
+            for pruned_mod in ("vendor_pkg.sub", "site_pkg.sub"):
+                with self.subTest(pruned_mod=pruned_mod):
+                    ok, _ = supervisor.parse_test_failure_markers(
+                        f"ModuleNotFoundError: No module named '{pruned_mod}'\n",
+                        expected_targets=[],
+                        work_dir=work_dir,
+                        profile=profile,
+                    )
+                    self.assertFalse(ok)
+
+    def test_case_insensitive_legacy_failure_markers(self) -> None:
+        ok, _ = supervisor.parse_test_failure_markers("expected: 42\nreceived: 0\n")
+        self.assertTrue(ok)
+        ok, _ = supervisor.parse_test_failure_markers("cannot find module '@/lib/foo'\n")
+        self.assertFalse(ok)
 
 
 # ---------------------------------------------------------------------------
@@ -1058,24 +1080,26 @@ class TestVerifyGreenTask(unittest.TestCase):
                 self.assertTrue(supervisor.verify_green_task("pytest", cwd=root, profile=profile))
                 self.assertEqual(mock_run.call_count, 2)
 
-            # Test command failure raises SupervisorInvariantError
+            # Test command failure raises SupervisorInvariantError with captured failure detail
             with patch(
                 "conductor_tools.supervisor.subprocess.run",
-                return_value=_completed_proc(1, stderr="failed\n"),
+                return_value=_completed_proc(1, stderr="AssertionError: expected 2 == 3\n"),
             ):
-                with self.assertRaises(SupervisorInvariantError):
+                with self.assertRaises(SupervisorInvariantError) as ctx:
                     supervisor.verify_green_task("pytest", cwd=root, profile=profile)
+                self.assertIn("AssertionError: expected 2 == 3", str(ctx.exception))
 
-            # Type-check failure raises SupervisorInvariantError
+            # Type-check failure raises SupervisorInvariantError with captured stdout fallback
             with patch(
                 "conductor_tools.supervisor.subprocess.run",
                 side_effect=[
                     _completed_proc(0, stdout="tests ok\n"),
-                    _completed_proc(1, stderr="mypy error\n"),
+                    _completed_proc(1, stdout="src/a.py:4: error: Incompatible types\n"),
                 ],
             ):
-                with self.assertRaises(SupervisorInvariantError):
+                with self.assertRaises(SupervisorInvariantError) as ctx:
                     supervisor.verify_green_task("pytest", cwd=root, profile=profile)
+                self.assertIn("src/a.py:4: error: Incompatible types", str(ctx.exception))
 
     def test_verify_green_task_type_check_default_vs_explicit_none(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1542,6 +1566,86 @@ class TestVerifyTaskExecutionAndCommandResolution(unittest.TestCase):
                 )
             self.assertEqual(fallback_calls, [["pytest"]])
 
+    def test_green_type_check_extension_gating_inline_comments_and_checkpoint_guard(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            track_dir = root / "conductor" / "tracks" / "demo"
+            track_dir.mkdir(parents=True)
+            (track_dir / "plan.md").write_text(
+                (
+                    "# Plan\n\n"
+                    "## Phase 1: Polyglot & Python Type-Check\n"
+                    "- [ ] Task: Implement `pkg/runner.py` (TDD Green phase)\n"
+                    "- [ ] Task: Implement `db/001.sql` migration (TDD Green phase)\n"
+                    "- [ ] Task: Conductor - User Manual Verification 'Phase 1' (Protocol in workflow.md)\n"
+                ),
+                encoding="utf-8",
+            )
+            # Task 1: Two independent commands where the first ends with an inline `# comment`
+            _write_valid_blueprint(
+                track_dir / "phase-1-task-1-plan.md",
+                target_paths=("pkg/runner.py",),
+                commands=(
+                    "pytest tests/test_a.py # check a",
+                    "pytest tests/test_b.py",
+                ),
+            )
+            # Task 2: Non-TS SQL migration under a TS-only type_check profile
+            _write_valid_blueprint(
+                track_dir / "phase-1-task-2-plan.md",
+                target_paths=("db/001.sql",),
+                commands=("pytest tests/test_sql.py",),
+            )
+
+            # Python repo with `[type_check] cmd = "mypy pkg", extensions = (".py",)` MUST run mypy
+            py_tc_profile = RepoProfile(
+                type_check=TypeCheckProfile(cmd="mypy pkg", extensions=(".py",)),
+            )
+            py_calls: list[list[str]] = []
+            with patch(
+                "conductor_tools.supervisor.subprocess.run",
+                side_effect=lambda argv, **kwargs: (
+                    py_calls.append(list(argv)),
+                    _completed_proc(0),
+                )[1],
+            ):
+                self.assertTrue(
+                    supervisor.verify_task_execution(
+                        "demo", 1, 1, base_sha="abc1234", cwd=root, profile=py_tc_profile
+                    )
+                )
+            self.assertEqual(
+                py_calls,
+                [
+                    ["pytest", "tests/test_a.py"],
+                    ["pytest", "tests/test_b.py"],
+                    ["mypy", "pkg"],
+                ],
+            )
+
+            # TS+Py profile skips `npm run type-check` for `.sql` task outside extensions=(".ts", ".tsx")
+            ts_profile = _make_synthetic_ts_py_profile()
+            sql_calls: list[list[str]] = []
+            with patch(
+                "conductor_tools.supervisor.subprocess.run",
+                side_effect=lambda argv, **kwargs: (
+                    sql_calls.append(list(argv)),
+                    _completed_proc(0),
+                )[1],
+            ):
+                self.assertTrue(
+                    supervisor.verify_task_execution(
+                        "demo", 1, 2, base_sha="abc1234", cwd=root, profile=ts_profile
+                    )
+                )
+            self.assertEqual(sql_calls, [["pytest", "tests/test_sql.py"]])
+
+            # Checkpoint task rejected cleanly
+            with self.assertRaises(SupervisorInvariantError):
+                supervisor.verify_task_execution(
+                    "demo", 1, 3, base_sha="abc1234", cwd=root, profile=ts_profile
+                )
+
 
 # ---------------------------------------------------------------------------
 # 4.9 `revert_false_task_completion`
@@ -1612,6 +1716,49 @@ class TestRevertFalseTaskCompletion(unittest.TestCase):
             # Pending or skipped task
             self.assertFalse(supervisor.revert_false_task_completion(track_dir, 1, 1, cwd=root))
             self.assertFalse(supervisor.revert_false_task_completion(track_dir, 1, 2, cwd=root))
+
+    def test_reverts_scoped_to_target_phase_and_strips_all_sha_formats(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            track_dir = root / "conductor" / "tracks" / "demo"
+            track_dir.mkdir(parents=True)
+            plan_path = track_dir / "plan.md"
+            plan_path.write_text(
+                (
+                    "# Plan\n\n"
+                    "## Phase 1: First\n"
+                    "- [x] Task: Shared task name\n\n"
+                    "## Phase 2: Second\n"
+                    "- [x] Task: Shared task name\n"
+                    "- [x] Task: Backtick SHA [commit: `abcdef1`]\n"
+                    "- [x] Task: Paren SHA (1234567)\n"
+                    "- [x] Task: Bare SHA fedcba9\n"
+                ),
+                encoding="utf-8",
+            )
+
+            with patch("conductor_tools.supervisor.git_add_and_commit"):
+                self.assertTrue(
+                    supervisor.revert_false_task_completion(track_dir, phase_num=2, task_num=1, cwd=root)
+                )
+                self.assertTrue(
+                    supervisor.revert_false_task_completion(track_dir, phase_num=2, task_num=2, cwd=root)
+                )
+                self.assertTrue(
+                    supervisor.revert_false_task_completion(track_dir, phase_num=2, task_num=3, cwd=root)
+                )
+                self.assertTrue(
+                    supervisor.revert_false_task_completion(track_dir, phase_num=2, task_num=4, cwd=root)
+                )
+
+            updated = plan_path.read_text(encoding="utf-8")
+            # Phase 1 identical task stays [x]
+            self.assertIn("## Phase 1: First\n- [x] Task: Shared task name\n", updated)
+            # Phase 2 tasks reverted and all SHA formats stripped
+            self.assertIn("## Phase 2: Second\n- [ ] Task: Shared task name\n", updated)
+            self.assertIn("- [ ] Task: Backtick SHA\n", updated)
+            self.assertIn("- [ ] Task: Paren SHA\n", updated)
+            self.assertIn("- [ ] Task: Bare SHA\n", updated)
 
     def test_commit_failure_resilience_reverts_file_warns_and_returns_true(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

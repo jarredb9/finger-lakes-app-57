@@ -33,6 +33,10 @@ from conductor_tools.models import (
     TrackPlan,
 )
 from conductor_tools.parser import (
+    PHASE_HEADER_RE,
+    TASK_RE,
+    TASK_SHA_BARE_RE,
+    TASK_SHA_RE,
     is_metadata_path,
     is_test_file,
     parse_task_blueprint,
@@ -45,7 +49,6 @@ from conductor_tools.strategy import (
     classify_task_mode,
     filter_idempotent_verification_cmd,
     infer_verification_strategy,
-    is_cd_segment,
     is_static_analysis_cmd,
     is_type_check_cmd,
     parse_verification_commands,
@@ -131,14 +134,27 @@ _STDLIB_MODULE_PREFIXES: Final[tuple[str, ...]] = (
     "json.",
 )
 
+_SKIP_WALK_DIRS: Final[frozenset[str]] = frozenset(
+    {
+        ".git",
+        "node_modules",
+        ".next",
+        ".venv",
+        "venv",
+        "__pycache__",
+        "dist",
+        "build",
+    }
+)
+_REVIEW_FIXES_RE = re.compile(r"^review\s+fixes\b", re.IGNORECASE)
 _BACKTICK_DOTTED_MOD_RE = re.compile(
     r"`([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)+)`"
 )
 _HARD_SYNTAX_OR_NON_TS2307_RES: Final[tuple[re.Pattern[str], ...]] = (
-    re.compile(r"\bSyntaxError\b"),
-    re.compile(r"\bIndentationError\b"),
-    re.compile(r"\bReferenceError\b"),
-    re.compile(r"\bTS(?!2307\b)\d{4}:"),
+    re.compile(r"\bSyntaxError\b", re.IGNORECASE),
+    re.compile(r"\bIndentationError\b", re.IGNORECASE),
+    re.compile(r"\bReferenceError\b", re.IGNORECASE),
+    re.compile(r"\bTS(?!2307\b)\d{4}:", re.IGNORECASE),
 )
 _NON_LOADER_UNITTEST_ERROR_RE = re.compile(
     r"^ERROR:\s+\S+\s+\((?!unittest\.loader\._FailedTest\b)[^)]+\)",
@@ -152,28 +168,27 @@ _MISSING_MODULE_RES: Final[tuple[re.Pattern[str], ...]] = (
     re.compile(r"(?:TS2307:\s*)?Cannot find module\s+['\"]([^'\"]+)['\"]"),
 )
 _SYNTAX_ERROR_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
-    re.compile(r"\bSyntaxError\b"),
-    re.compile(r"\bIndentationError\b"),
-    re.compile(r"Cannot find module"),
-    re.compile(r"\bReferenceError\b"),
-    re.compile(r"\bImportError\b"),
-    re.compile(r"\bModuleNotFoundError\b"),
+    re.compile(r"\bSyntaxError\b", re.IGNORECASE),
+    re.compile(r"\bIndentationError\b", re.IGNORECASE),
+    re.compile(r"Cannot find module\b", re.IGNORECASE),
+    re.compile(r"\bReferenceError\b", re.IGNORECASE),
+    re.compile(r"\bImportError\b", re.IGNORECASE),
+    re.compile(r"\bModuleNotFoundError\b", re.IGNORECASE),
     re.compile(r"^ERROR:\s+\S+\s+\(", re.MULTILINE),
-    re.compile(r"\bTS\d{4}:"),
+    re.compile(r"\bTS\d{4}:", re.IGNORECASE),
 )
 _ASSERTION_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
-    re.compile(r"expect\("),
-    re.compile(r"\bExpected:\s+"),
-    re.compile(r"\bReceived:\s+"),
-    re.compile(r"\bAssertionError\b"),
+    re.compile(r"expect\(", re.IGNORECASE),
+    re.compile(r"\bExpected:\s+", re.IGNORECASE),
+    re.compile(r"\bReceived:\s+", re.IGNORECASE),
+    re.compile(r"\bAssertionError\b", re.IGNORECASE),
     re.compile(r"^FAIL:\s+", re.MULTILINE),
-    re.compile(r"FAILED \(failures="),
-    re.compile(r"\bFAILED\s*\|\s*\d+\s+passed\s*\|\s*[1-9]\d*\s+failed\b"),
-    re.compile(r"\.\.\.\s+FAILED\s+\(\d+m?s\)"),
-    re.compile(r"\bassert\s+"),
+    re.compile(r"FAILED \(failures=", re.IGNORECASE),
+    re.compile(r"\bFAILED\s*\|\s*\d+\s+passed\s*\|\s*[1-9]\d*\s+failed\b", re.IGNORECASE),
+    re.compile(r"\.\.\.\s+FAILED\s+\(\d+m?s\)", re.IGNORECASE),
+    re.compile(r"\bassert\s+", re.IGNORECASE),
 )
-_COMMIT_TAG_RE = re.compile(r"\s*\[(?:commit:\s*)?[a-f0-9]{7,40}\]\s*$", re.IGNORECASE)
-_CHECKBOX_X_RE = re.compile(r"\[x\]", re.IGNORECASE)
+_CHECKBOX_X_RE = re.compile(r"^(\s*-\s*)\[[xX]\]")
 
 
 def _resolve_work_dir_and_profile(
@@ -445,14 +460,22 @@ def _is_expected_red_target_module(
         non_test_prefixes = {
             p for p in path_rules.code_prefixes if p.rstrip("/") not in test_dir_set
         }
-        for candidate in work_dir.rglob(root_pkg):
-            if not candidate.is_dir():
-                continue
-            rel_str = normalize_repo_path(str(candidate.relative_to(work_dir)))
-            if is_metadata_path(rel_str, path_rules) or (set(rel_str.split("/")) & test_dir_set):
-                continue
-            if (candidate / "__init__.py").is_file() or f"{rel_str}/" in non_test_prefixes:
-                return True
+        for current_root, dirnames, _ in os.walk(work_dir):
+            root_path = Path(current_root)
+            pruned: list[str] = []
+            for dirname in dirnames:
+                if dirname in _SKIP_WALK_DIRS or dirname in test_dir_set:
+                    continue
+                candidate = root_path / dirname
+                rel_str = normalize_repo_path(str(candidate.relative_to(work_dir)))
+                if is_metadata_path(rel_str, path_rules):
+                    continue
+                if dirname == root_pkg and (
+                    (candidate / "__init__.py").is_file() or f"{rel_str}/" in non_test_prefixes
+                ):
+                    return True
+                pruned.append(dirname)
+            dirnames[:] = pruned
 
     return False
 
@@ -541,14 +564,25 @@ def _run_verification_segment(seg: ParsedCommand) -> subprocess.CompletedProcess
         ) from exc
 
 
-def _run_checked_command(cmd: Union[str, Sequence[str]], work_dir: Path, label: str) -> None:
+def _run_checked_command(
+    cmd: Union[str, Sequence[str]],
+    work_dir: Path,
+    label: str,
+    *,
+    cmd_lines: Optional[Sequence[str]] = None,
+) -> None:
     """Parse and run all segments of `cmd`, raising `SupervisorInvariantError` on non-zero exit."""
-    for group in _parse_command_groups(cmd, work_dir, label):
+    groups = _parse_command_groups(cmd, work_dir, label, cmd_lines=cmd_lines)
+    if not groups:
+        raise SupervisorInvariantError(f"{label} has no commands to execute")
+    for group in groups:
         for seg in group:
             res = _run_verification_segment(seg)
             if res.returncode != 0:
+                detail = (res.stderr or res.stdout or "").strip()
+                suffix = f"\n{detail}" if detail else ""
                 raise SupervisorInvariantError(
-                    f"{label} failed (exit {res.returncode}): {' '.join(seg.argv)}"
+                    f"{label} failed (exit {res.returncode}): {' '.join(seg.argv)}{suffix}"
                 )
 
 
@@ -566,6 +600,8 @@ def verify_red_task(
     groups = _parse_command_groups(
         test_cmd, work_dir, "Red task verification command", cmd_lines=test_cmds
     )
+    if not groups:
+        raise SupervisorInvariantError("Red task has no verification commands to execute")
 
     failing_count = 0
     for group in groups:
@@ -573,7 +609,7 @@ def verify_red_task(
             res = _run_verification_segment(seg)
             if res.returncode != 0:
                 valid, reason = parse_test_failure_markers(
-                    f"{res.stdout}\n{res.stderr}",
+                    f"{res.stdout or ''}\n{res.stderr or ''}",
                     expected_targets=expected_targets,
                     work_dir=work_dir,
                     profile=prof,
@@ -599,7 +635,7 @@ def verify_red_task(
             if py_path.is_file():
                 try:
                     ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
-                except SyntaxError as exc:
+                except (SyntaxError, UnicodeDecodeError, OSError) as exc:
                     raise SupervisorInvariantError(
                         f"Red task modified Python test with syntax error ({norm}): {exc}"
                     ) from exc
@@ -612,10 +648,13 @@ def verify_green_task(
     cwd: Optional[Path] = None,
     type_check_cmd: object = _UNSET_TYPE_CHECK,
     profile: Optional[RepoProfile] = None,
+    test_cmds: Optional[Sequence[str]] = None,
 ) -> bool:
     """Verify a TDD Green task passes its test command(s) and optional type-check gate."""
     work_dir, prof = _resolve_work_dir_and_profile(cwd, profile)
-    _run_checked_command(test_cmd, work_dir, "Green task verification command")
+    _run_checked_command(
+        test_cmd, work_dir, "Green task verification command", cmd_lines=test_cmds
+    )
 
     effective_tc = (
         prof.type_check.cmd if type_check_cmd is _UNSET_TYPE_CHECK else type_check_cmd
@@ -695,6 +734,7 @@ def resolve_target_verification_commands(
     *,
     profile: Optional[RepoProfile] = None,
     cwd: Optional[Path] = None,
+    blueprint: Optional[TaskBlueprint] = None,
 ) -> tuple[list[str], bool]:
     """Resolve filtered verification commands and Python-only flag via in-process strategy."""
     work_dir, prof = _resolve_work_dir_and_profile(cwd, profile)
@@ -710,6 +750,7 @@ def resolve_target_verification_commands(
             phase_num,
             task.task_num,
             task=task,
+            blueprint=blueprint,
             profile=prof,
             cwd=work_dir,
         )
@@ -784,28 +825,35 @@ def verify_task_execution(
     except ConductorError as exc:
         raise SupervisorInvariantError(str(exc)) from exc
 
+    if mode == PromptMode.CHECKPOINT:
+        raise SupervisorInvariantError(
+            f"Phase {phase_num} Task {task_num} is a checkpoint task; "
+            "verify via verify_checkpoint_commit_and_notes"
+        )
+
     if mode == PromptMode.EXEMPT or task.exempt:
         return verify_exempt_task(
             task.exempt or "", base_sha=base_sha, cwd=work_dir, profile=prof
         )
 
+    plan_file = track_dir / f"phase-{phase_num}-task-{task.task_num}-plan.md"
+    has_plan = plan_file.is_file()
+    blueprint = (
+        parse_task_blueprint(
+            plan_file,
+            path_rules=prof.paths,
+            task_desc=task.description,
+            subtasks=task.subtasks,
+        )
+        if has_plan
+        else None
+    )
+
     test_cmds, is_py_only = resolve_target_verification_commands(
-        track_plan, phase_num, task, profile=prof, cwd=work_dir
+        track_plan, phase_num, task, profile=prof, cwd=work_dir, blueprint=blueprint
     )
 
     if mode == PromptMode.RED:
-        plan_file = track_dir / f"phase-{phase_num}-task-{task.task_num}-plan.md"
-        has_plan = plan_file.is_file()
-        blueprint = (
-            parse_task_blueprint(
-                plan_file,
-                path_rules=prof.paths,
-                task_desc=task.description,
-                subtasks=task.subtasks,
-            )
-            if has_plan
-            else None
-        )
         expected_targets = extract_expected_red_targets(
             task,
             blueprint=blueprint,
@@ -821,27 +869,27 @@ def verify_task_execution(
             profile=prof,
         )
 
-    type_check_cmd = None if is_py_only else prof.type_check.cmd
-    has_cross_cmd_cd = len(test_cmds) > 1 and any(
-        is_cd_segment(seg)
-        for cmd in test_cmds[:-1]
-        for seg in split_unquoted_and_chains(cmd, reject_shell_ops=False)
+    all_files = (
+        tuple(dict.fromkeys((*blueprint.target_files, *blueprint.referenced_test_files)))
+        if blueprint is not None
+        else ()
     )
-    if has_cross_cmd_cd:
-        for cmd in test_cmds[:-1]:
-            verify_green_task(test_cmd=cmd, cwd=work_dir, type_check_cmd=None, profile=prof)
-        return verify_green_task(
-            test_cmd=test_cmds[-1],
-            cwd=work_dir,
-            type_check_cmd=type_check_cmd,
-            profile=prof,
+    should_run_type_check = bool(prof.type_check.cmd) and (
+        not prof.type_check.extensions
+        or (
+            any(f.endswith(prof.type_check.extensions) for f in all_files)
+            if all_files
+            else (not is_py_only or ".py" in prof.type_check.extensions)
         )
+    )
+    type_check_cmd = prof.type_check.cmd if should_run_type_check else None
 
     return verify_green_task(
-        test_cmd=" && ".join(test_cmds),
+        test_cmd=(test_cmds[0] if len(test_cmds) == 1 else " && ".join(test_cmds)),
         cwd=work_dir,
         type_check_cmd=type_check_cmd,
         profile=prof,
+        test_cmds=(test_cmds if len(test_cmds) > 1 else None),
     )
 
 
@@ -873,6 +921,11 @@ def revert_false_task_completion(
 
     lines = plan_path.read_text(encoding="utf-8").splitlines(keepends=True)
     replaced = False
+    seen_phases: list[int] = []
+    current_phase_num: Optional[int] = None
+    in_review_fixes = False
+    current_task_num = 0
+
     for idx, line in enumerate(lines):
         if line.endswith("\r\n"):
             body, eol = line[:-2], "\r\n"
@@ -881,11 +934,42 @@ def revert_false_task_completion(
         else:
             body, eol = line, ""
 
-        if body.strip() == task.raw_line:
-            new_body = _COMMIT_TAG_RE.sub("", _CHECKBOX_X_RE.sub("[ ]", body, count=1))
-            lines[idx] = f"{new_body}{eol}"
-            replaced = True
-            break
+        phase_match = PHASE_HEADER_RE.match(body)
+        if phase_match:
+            raw_num = phase_match.group(2)
+            raw_title = phase_match.group(3).strip()
+            if raw_num is None and _REVIEW_FIXES_RE.match(raw_title) and current_phase_num is not None:
+                in_review_fixes = True
+                continue
+            in_review_fixes = False
+            current_phase_num = (
+                int(raw_num) if raw_num else ((max(seen_phases) + 1) if seen_phases else 1)
+            )
+            seen_phases.append(current_phase_num)
+            current_task_num = 0
+            continue
+
+        if current_phase_num is None or in_review_fixes:
+            continue
+
+        if TASK_RE.match(body):
+            current_task_num += 1
+            if (
+                current_phase_num == phase_num
+                and current_task_num == task_num
+                and body.strip() == task.raw_line
+            ):
+                new_body = _CHECKBOX_X_RE.sub(r"\1[ ]", body, count=1)
+                if task.commit_sha:
+                    stripped_tag = TASK_SHA_RE.sub("", new_body)
+                    new_body = (
+                        stripped_tag
+                        if stripped_tag != new_body
+                        else TASK_SHA_BARE_RE.sub("", new_body)
+                    )
+                lines[idx] = f"{new_body}{eol}"
+                replaced = True
+                break
 
     if not replaced:
         return False
