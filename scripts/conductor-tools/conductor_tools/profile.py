@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 import re
 import tomllib
-from typing import Any, Optional
+from typing import Any, Callable, Mapping, Optional, TypeVar
 
 from conductor_tools.models import ConductorError
 
@@ -252,97 +252,9 @@ class RepoProfile:
     models: ModelsProfile = field(default_factory=ModelsProfile)
 
 
-_ALLOWED_TOP_LEVEL_SECTIONS = frozenset({
-    "planning",
-    "type_check",
-    "suites",
-    "domains",
-    "exempt",
-    "paths",
-    "supervisor",
-    "safety",
-    "models",
-})
-
-_ALLOWED_PLANNING_KEYS = frozenset({
-    "tracks_dir",
-    "archive_dir",
-    "tracks_registry",
-    "style_guide_guardrail",
-    "guardrail_extensions",
-})
-
-_ALLOWED_TYPE_CHECK_KEYS = frozenset({
-    "cmd",
-    "extensions",
-    "check_tokens",
-})
-
-_ALLOWED_SUITE_KEYS = frozenset({
-    "name",
-    "full_cmd",
-    "targeted_cmd",
-    "path_prefixes",
-    "path_suffixes",
-    "exclude_suffixes",
-    "keywords",
-    "include_in_full_suite",
-    "is_python",
-})
-
-_ALLOWED_DOMAIN_KEYS = frozenset({
-    "path_prefixes",
-    "exact_paths",
-    "path_substrings",
-    "keywords",
-    "fallback_cmds",
-    "manual_verification_prompt",
-    "priority",
-})
-
-_ALLOWED_EXEMPT_KEYS = frozenset({
-    "commands",
-    "commit_prefix",
-    "instruction",
-    "diff_extensions",
-    "require_non_empty_diff",
-})
-
-_ALLOWED_PATHS_KEYS = frozenset({
-    "test_dirs",
-    "test_suffixes",
-    "test_prefixes",
-    "metadata_prefixes",
-    "code_prefixes",
-    "code_extensions",
-    "manifest_files",
-    "ephemeral_patterns",
-    "log_patterns",
-})
-
-_ALLOWED_SUPERVISOR_KEYS = frozenset({
-    "static_analysis_prefixes",
-    "default_test_cmd",
-    "full_suite_keywords",
-    "conventional_commit_types",
-    "required_note_fields",
-    "review_severity_pattern",
-    "default_timeout_seconds",
-    "default_heartbeat_interval",
-})
-
-_ALLOWED_SAFETY_KEYS = frozenset({
-    "command_prefixes",
-    "allowed_verification_tokens",
-    "mutating_cmd_patterns",
-    "mutating_git_prefixes",
-})
-
-_ALLOWED_MODELS_KEYS = frozenset({
-    "family",
-    "efforts",
-    "default_brain_dir",
-})
+_T = TypeVar("_T")
+_FieldValidator = Callable[[Any, str], Any]
+_FieldSchema = Mapping[str, _FieldValidator]
 
 
 def _as_table(val: Any, ctx: str) -> dict[str, Any]:
@@ -417,55 +329,164 @@ def _compile_regex(pattern: str, ctx: str) -> None:
         raise ConductorError(f"Invalid regex in {ctx}: {pattern!r} ({exc})") from exc
 
 
+def _as_regex_str(val: Any, ctx: str) -> str:
+    """Validate that `val` is a string containing a compilable regex."""
+    pattern = _as_str(val, ctx)
+    _compile_regex(pattern, ctx)
+    return pattern
+
+
+def _as_regex_tuple(val: Any, ctx: str) -> tuple[str, ...]:
+    """Validate that `val` is a list of compilable regex strings."""
+    patterns = _as_str_tuple(val, ctx)
+    for idx, pat in enumerate(patterns):
+        _compile_regex(pat, f"{ctx}[{idx}]")
+    return patterns
+
+
+def _parse_efforts(val: Any, ctx: str) -> dict[str, str]:
+    """Parse `[models.efforts]` overrides onto built-in role effort defaults."""
+    raw_efforts = _as_table(val, f"[{ctx}]")
+    efforts = _default_efforts()
+    for role, effort in raw_efforts.items():
+        role_key = _as_nonempty_str(role, f"{ctx} key")
+        efforts[role_key] = _as_nonempty_str(effort, f"{ctx}.{role_key}")
+    return efforts
+
+
+def _parse_dataclass(
+    cls: type[_T],
+    raw: dict[str, Any],
+    schema: _FieldSchema,
+    *,
+    section_ctx: str,
+    field_ctx_prefix: str,
+    required: tuple[str, ...] = (),
+) -> _T:
+    """Validate keys against `schema` and instantiate `cls` with parsed fields."""
+    _validate_allowed_keys(raw, frozenset(schema), section_ctx)
+    for req_key in required:
+        if req_key not in raw:
+            raise ConductorError(f"Missing required field {field_ctx_prefix}.{req_key}")
+    parsed = {
+        key: validator(raw[key], f"{field_ctx_prefix}.{key}")
+        for key, validator in schema.items()
+        if key in raw
+    }
+    return cls(**parsed)
+
+
+def _table_section(
+    parser: Callable[[dict[str, Any]], _T],
+    section_ctx: str,
+) -> Callable[[Any], _T]:
+    """Wrap a table-based section parser with top-level table validation."""
+    def _parse(val: Any) -> _T:
+        return parser(_as_table(val, section_ctx))
+
+    return _parse
+
+
+_PLANNING_SCHEMA: dict[str, _FieldValidator] = {
+    "tracks_dir": _as_nonempty_str,
+    "archive_dir": _as_nonempty_str,
+    "tracks_registry": _as_nonempty_str,
+    "style_guide_guardrail": _as_str,
+    "guardrail_extensions": _as_str_tuple,
+}
+
+_TYPE_CHECK_SCHEMA: dict[str, _FieldValidator] = {
+    "cmd": _as_str,
+    "extensions": _as_str_tuple,
+    "check_tokens": _as_str_tuple,
+}
+
+_SUITE_SCHEMA: dict[str, _FieldValidator] = {
+    "name": _as_nonempty_str,
+    "full_cmd": _as_nonempty_str,
+    "targeted_cmd": _as_str,
+    "path_prefixes": _as_str_tuple,
+    "path_suffixes": _as_str_tuple,
+    "exclude_suffixes": _as_str_tuple,
+    "keywords": _as_str_tuple,
+    "include_in_full_suite": _as_bool,
+    "is_python": _as_bool,
+}
+
+_DOMAIN_SCHEMA: dict[str, _FieldValidator] = {
+    "path_prefixes": _as_str_tuple,
+    "exact_paths": _as_str_tuple,
+    "path_substrings": _as_str_tuple,
+    "keywords": _as_str_tuple,
+    "fallback_cmds": _as_str_tuple,
+    "manual_verification_prompt": _as_str,
+    "priority": _as_int,
+}
+
+_EXEMPT_SCHEMA: dict[str, _FieldValidator] = {
+    "commands": _as_str_tuple,
+    "commit_prefix": _as_nonempty_str,
+    "instruction": _as_str,
+    "diff_extensions": _as_str_tuple,
+    "require_non_empty_diff": _as_bool,
+}
+
+_PATHS_SCHEMA: dict[str, _FieldValidator] = {
+    "test_dirs": _as_str_tuple,
+    "test_suffixes": _as_str_tuple,
+    "test_prefixes": _as_str_tuple,
+    "metadata_prefixes": _as_str_tuple,
+    "code_prefixes": _as_str_tuple,
+    "code_extensions": _as_str_tuple,
+    "manifest_files": _as_str_tuple,
+    "ephemeral_patterns": _as_regex_tuple,
+    "log_patterns": _as_regex_tuple,
+}
+
+_SUPERVISOR_SCHEMA: dict[str, _FieldValidator] = {
+    "static_analysis_prefixes": _as_str_tuple,
+    "default_test_cmd": _as_nonempty_str,
+    "full_suite_keywords": _as_str_tuple,
+    "conventional_commit_types": _as_str_tuple,
+    "required_note_fields": _as_str_tuple,
+    "review_severity_pattern": _as_regex_str,
+    "default_timeout_seconds": _as_positive_float,
+    "default_heartbeat_interval": _as_positive_float,
+}
+
+_SAFETY_SCHEMA: dict[str, _FieldValidator] = {
+    "command_prefixes": _as_str_tuple,
+    "allowed_verification_tokens": _as_str_tuple,
+    "mutating_cmd_patterns": _as_regex_tuple,
+    "mutating_git_prefixes": _as_str_tuple,
+}
+
+_MODELS_SCHEMA: dict[str, _FieldValidator] = {
+    "family": _as_nonempty_str,
+    "efforts": _parse_efforts,
+    "default_brain_dir": _as_nonempty_str,
+}
+
+
 def _parse_planning(raw: dict[str, Any]) -> PlanningProfile:
     """Parse `[planning]` overrides onto `PlanningProfile` defaults."""
-    _validate_allowed_keys(raw, _ALLOWED_PLANNING_KEYS, "[planning]")
-    defaults = PlanningProfile()
-    return PlanningProfile(
-        tracks_dir=(
-            _as_nonempty_str(raw["tracks_dir"], "planning.tracks_dir")
-            if "tracks_dir" in raw
-            else defaults.tracks_dir
-        ),
-        archive_dir=(
-            _as_nonempty_str(raw["archive_dir"], "planning.archive_dir")
-            if "archive_dir" in raw
-            else defaults.archive_dir
-        ),
-        tracks_registry=(
-            _as_nonempty_str(raw["tracks_registry"], "planning.tracks_registry")
-            if "tracks_registry" in raw
-            else defaults.tracks_registry
-        ),
-        style_guide_guardrail=(
-            _as_str(raw["style_guide_guardrail"], "planning.style_guide_guardrail")
-            if "style_guide_guardrail" in raw
-            else defaults.style_guide_guardrail
-        ),
-        guardrail_extensions=(
-            _as_str_tuple(raw["guardrail_extensions"], "planning.guardrail_extensions")
-            if "guardrail_extensions" in raw
-            else defaults.guardrail_extensions
-        ),
+    return _parse_dataclass(
+        PlanningProfile,
+        raw,
+        _PLANNING_SCHEMA,
+        section_ctx="[planning]",
+        field_ctx_prefix="planning",
     )
 
 
 def _parse_type_check(raw: dict[str, Any]) -> TypeCheckProfile:
     """Parse `[type_check]` overrides onto `TypeCheckProfile` defaults."""
-    _validate_allowed_keys(raw, _ALLOWED_TYPE_CHECK_KEYS, "[type_check]")
-    defaults = TypeCheckProfile()
-    return TypeCheckProfile(
-        cmd=_as_str(raw["cmd"], "type_check.cmd") if "cmd" in raw else defaults.cmd,
-        extensions=(
-            _as_str_tuple(raw["extensions"], "type_check.extensions")
-            if "extensions" in raw
-            else defaults.extensions
-        ),
-        check_tokens=(
-            _as_str_tuple(raw["check_tokens"], "type_check.check_tokens")
-            if "check_tokens" in raw
-            else defaults.check_tokens
-        ),
+    return _parse_dataclass(
+        TypeCheckProfile,
+        raw,
+        _TYPE_CHECK_SCHEMA,
+        section_ctx="[type_check]",
+        field_ctx_prefix="type_check",
     )
 
 
@@ -477,50 +498,14 @@ def _parse_suites(raw_list: Any) -> tuple[SuiteConfig, ...]:
     for idx, item in enumerate(raw_list):
         ctx = f"suites[{idx}]"
         entry = _as_table(item, ctx)
-        _validate_allowed_keys(entry, _ALLOWED_SUITE_KEYS, ctx)
-        if "name" not in entry:
-            raise ConductorError(f"Missing required field {ctx}.name")
-        if "full_cmd" not in entry:
-            raise ConductorError(f"Missing required field {ctx}.full_cmd")
         suites.append(
-            SuiteConfig(
-                name=_as_nonempty_str(entry["name"], f"{ctx}.name"),
-                full_cmd=_as_nonempty_str(entry["full_cmd"], f"{ctx}.full_cmd"),
-                targeted_cmd=(
-                    _as_str(entry["targeted_cmd"], f"{ctx}.targeted_cmd")
-                    if "targeted_cmd" in entry
-                    else None
-                ),
-                path_prefixes=(
-                    _as_str_tuple(entry["path_prefixes"], f"{ctx}.path_prefixes")
-                    if "path_prefixes" in entry
-                    else ()
-                ),
-                path_suffixes=(
-                    _as_str_tuple(entry["path_suffixes"], f"{ctx}.path_suffixes")
-                    if "path_suffixes" in entry
-                    else ()
-                ),
-                exclude_suffixes=(
-                    _as_str_tuple(entry["exclude_suffixes"], f"{ctx}.exclude_suffixes")
-                    if "exclude_suffixes" in entry
-                    else ()
-                ),
-                keywords=(
-                    _as_str_tuple(entry["keywords"], f"{ctx}.keywords")
-                    if "keywords" in entry
-                    else ()
-                ),
-                include_in_full_suite=(
-                    _as_bool(entry["include_in_full_suite"], f"{ctx}.include_in_full_suite")
-                    if "include_in_full_suite" in entry
-                    else False
-                ),
-                is_python=(
-                    _as_bool(entry["is_python"], f"{ctx}.is_python")
-                    if "is_python" in entry
-                    else False
-                ),
+            _parse_dataclass(
+                SuiteConfig,
+                entry,
+                _SUITE_SCHEMA,
+                section_ctx=ctx,
+                field_ctx_prefix=ctx,
+                required=("name", "full_cmd"),
             )
         )
     return tuple(suites)
@@ -534,43 +519,12 @@ def _parse_domains(raw: dict[str, Any]) -> dict[str, DomainRule]:
             raise ConductorError("Invalid [domains] key: expected non-empty string")
         ctx = f"[domains.{name}]"
         entry = _as_table(val, ctx)
-        _validate_allowed_keys(entry, _ALLOWED_DOMAIN_KEYS, ctx)
-        domains[name] = DomainRule(
-            path_prefixes=(
-                _as_str_tuple(entry["path_prefixes"], f"{ctx}.path_prefixes")
-                if "path_prefixes" in entry
-                else ()
-            ),
-            exact_paths=(
-                _as_str_tuple(entry["exact_paths"], f"{ctx}.exact_paths")
-                if "exact_paths" in entry
-                else ()
-            ),
-            path_substrings=(
-                _as_str_tuple(entry["path_substrings"], f"{ctx}.path_substrings")
-                if "path_substrings" in entry
-                else ()
-            ),
-            keywords=(
-                _as_str_tuple(entry["keywords"], f"{ctx}.keywords")
-                if "keywords" in entry
-                else ()
-            ),
-            fallback_cmds=(
-                _as_str_tuple(entry["fallback_cmds"], f"{ctx}.fallback_cmds")
-                if "fallback_cmds" in entry
-                else ()
-            ),
-            manual_verification_prompt=(
-                _as_str(entry["manual_verification_prompt"], f"{ctx}.manual_verification_prompt")
-                if "manual_verification_prompt" in entry
-                else None
-            ),
-            priority=(
-                _as_int(entry["priority"], f"{ctx}.priority")
-                if "priority" in entry
-                else 0
-            ),
+        domains[name] = _parse_dataclass(
+            DomainRule,
+            entry,
+            _DOMAIN_SCHEMA,
+            section_ctx=ctx,
+            field_ctx_prefix=ctx,
         )
     return domains
 
@@ -586,204 +540,71 @@ def _parse_exempt(raw: dict[str, Any]) -> dict[str, ExemptRule]:
             raise ConductorError(f"Duplicate normalized [exempt] category: {key!r}")
         ctx = f"[exempt.{raw_key}]"
         entry = _as_table(val, ctx)
-        _validate_allowed_keys(entry, _ALLOWED_EXEMPT_KEYS, ctx)
-        exempt[key] = ExemptRule(
-            commands=(
-                _as_str_tuple(entry["commands"], f"{ctx}.commands")
-                if "commands" in entry
-                else ()
-            ),
-            commit_prefix=(
-                _as_nonempty_str(entry["commit_prefix"], f"{ctx}.commit_prefix")
-                if "commit_prefix" in entry
-                else "chore"
-            ),
-            instruction=(
-                _as_str(entry["instruction"], f"{ctx}.instruction")
-                if "instruction" in entry
-                else ""
-            ),
-            diff_extensions=(
-                _as_str_tuple(entry["diff_extensions"], f"{ctx}.diff_extensions")
-                if "diff_extensions" in entry
-                else ()
-            ),
-            require_non_empty_diff=(
-                _as_bool(entry["require_non_empty_diff"], f"{ctx}.require_non_empty_diff")
-                if "require_non_empty_diff" in entry
-                else False
-            ),
+        exempt[key] = _parse_dataclass(
+            ExemptRule,
+            entry,
+            _EXEMPT_SCHEMA,
+            section_ctx=ctx,
+            field_ctx_prefix=ctx,
         )
     return exempt
 
 
 def _parse_paths(raw: dict[str, Any]) -> PathRules:
     """Parse `[paths]` overrides and validate regex syntax."""
-    _validate_allowed_keys(raw, _ALLOWED_PATHS_KEYS, "[paths]")
-    defaults = PathRules()
-    ephemeral_patterns = (
-        _as_str_tuple(raw["ephemeral_patterns"], "paths.ephemeral_patterns")
-        if "ephemeral_patterns" in raw
-        else defaults.ephemeral_patterns
-    )
-    log_patterns = (
-        _as_str_tuple(raw["log_patterns"], "paths.log_patterns")
-        if "log_patterns" in raw
-        else defaults.log_patterns
-    )
-    for idx, pat in enumerate(ephemeral_patterns):
-        _compile_regex(pat, f"paths.ephemeral_patterns[{idx}]")
-    for idx, pat in enumerate(log_patterns):
-        _compile_regex(pat, f"paths.log_patterns[{idx}]")
-
-    return PathRules(
-        test_dirs=(
-            _as_str_tuple(raw["test_dirs"], "paths.test_dirs")
-            if "test_dirs" in raw
-            else defaults.test_dirs
-        ),
-        test_suffixes=(
-            _as_str_tuple(raw["test_suffixes"], "paths.test_suffixes")
-            if "test_suffixes" in raw
-            else defaults.test_suffixes
-        ),
-        test_prefixes=(
-            _as_str_tuple(raw["test_prefixes"], "paths.test_prefixes")
-            if "test_prefixes" in raw
-            else defaults.test_prefixes
-        ),
-        metadata_prefixes=(
-            _as_str_tuple(raw["metadata_prefixes"], "paths.metadata_prefixes")
-            if "metadata_prefixes" in raw
-            else defaults.metadata_prefixes
-        ),
-        code_prefixes=(
-            _as_str_tuple(raw["code_prefixes"], "paths.code_prefixes")
-            if "code_prefixes" in raw
-            else defaults.code_prefixes
-        ),
-        code_extensions=(
-            _as_str_tuple(raw["code_extensions"], "paths.code_extensions")
-            if "code_extensions" in raw
-            else defaults.code_extensions
-        ),
-        manifest_files=(
-            _as_str_tuple(raw["manifest_files"], "paths.manifest_files")
-            if "manifest_files" in raw
-            else defaults.manifest_files
-        ),
-        ephemeral_patterns=ephemeral_patterns,
-        log_patterns=log_patterns,
+    return _parse_dataclass(
+        PathRules,
+        raw,
+        _PATHS_SCHEMA,
+        section_ctx="[paths]",
+        field_ctx_prefix="paths",
     )
 
 
 def _parse_supervisor(raw: dict[str, Any]) -> SupervisorProfile:
     """Parse `[supervisor]` overrides and validate `review_severity_pattern`."""
-    _validate_allowed_keys(raw, _ALLOWED_SUPERVISOR_KEYS, "[supervisor]")
-    defaults = SupervisorProfile()
-    severity_pattern = (
-        _as_str(raw["review_severity_pattern"], "supervisor.review_severity_pattern")
-        if "review_severity_pattern" in raw
-        else defaults.review_severity_pattern
-    )
-    _compile_regex(severity_pattern, "supervisor.review_severity_pattern")
-
-    return SupervisorProfile(
-        static_analysis_prefixes=(
-            _as_str_tuple(raw["static_analysis_prefixes"], "supervisor.static_analysis_prefixes")
-            if "static_analysis_prefixes" in raw
-            else defaults.static_analysis_prefixes
-        ),
-        default_test_cmd=(
-            _as_nonempty_str(raw["default_test_cmd"], "supervisor.default_test_cmd")
-            if "default_test_cmd" in raw
-            else defaults.default_test_cmd
-        ),
-        full_suite_keywords=(
-            _as_str_tuple(raw["full_suite_keywords"], "supervisor.full_suite_keywords")
-            if "full_suite_keywords" in raw
-            else defaults.full_suite_keywords
-        ),
-        conventional_commit_types=(
-            _as_str_tuple(raw["conventional_commit_types"], "supervisor.conventional_commit_types")
-            if "conventional_commit_types" in raw
-            else defaults.conventional_commit_types
-        ),
-        required_note_fields=(
-            _as_str_tuple(raw["required_note_fields"], "supervisor.required_note_fields")
-            if "required_note_fields" in raw
-            else defaults.required_note_fields
-        ),
-        review_severity_pattern=severity_pattern,
-        default_timeout_seconds=(
-            _as_positive_float(raw["default_timeout_seconds"], "supervisor.default_timeout_seconds")
-            if "default_timeout_seconds" in raw
-            else defaults.default_timeout_seconds
-        ),
-        default_heartbeat_interval=(
-            _as_positive_float(raw["default_heartbeat_interval"], "supervisor.default_heartbeat_interval")
-            if "default_heartbeat_interval" in raw
-            else defaults.default_heartbeat_interval
-        ),
+    return _parse_dataclass(
+        SupervisorProfile,
+        raw,
+        _SUPERVISOR_SCHEMA,
+        section_ctx="[supervisor]",
+        field_ctx_prefix="supervisor",
     )
 
 
 def _parse_safety(raw: dict[str, Any]) -> SafetyProfile:
     """Parse `[safety]` overrides and validate `mutating_cmd_patterns` regexes."""
-    _validate_allowed_keys(raw, _ALLOWED_SAFETY_KEYS, "[safety]")
-    defaults = SafetyProfile()
-    mutating_cmd_patterns = (
-        _as_str_tuple(raw["mutating_cmd_patterns"], "safety.mutating_cmd_patterns")
-        if "mutating_cmd_patterns" in raw
-        else defaults.mutating_cmd_patterns
-    )
-    for idx, pat in enumerate(mutating_cmd_patterns):
-        _compile_regex(pat, f"safety.mutating_cmd_patterns[{idx}]")
-
-    return SafetyProfile(
-        command_prefixes=(
-            _as_str_tuple(raw["command_prefixes"], "safety.command_prefixes")
-            if "command_prefixes" in raw
-            else defaults.command_prefixes
-        ),
-        allowed_verification_tokens=(
-            _as_str_tuple(raw["allowed_verification_tokens"], "safety.allowed_verification_tokens")
-            if "allowed_verification_tokens" in raw
-            else defaults.allowed_verification_tokens
-        ),
-        mutating_cmd_patterns=mutating_cmd_patterns,
-        mutating_git_prefixes=(
-            _as_str_tuple(raw["mutating_git_prefixes"], "safety.mutating_git_prefixes")
-            if "mutating_git_prefixes" in raw
-            else defaults.mutating_git_prefixes
-        ),
+    return _parse_dataclass(
+        SafetyProfile,
+        raw,
+        _SAFETY_SCHEMA,
+        section_ctx="[safety]",
+        field_ctx_prefix="safety",
     )
 
 
 def _parse_models(raw: dict[str, Any]) -> ModelsProfile:
     """Parse `[models]` overrides, merging `[models.efforts]` per role key."""
-    _validate_allowed_keys(raw, _ALLOWED_MODELS_KEYS, "[models]")
-    defaults = ModelsProfile()
-    efforts = _default_efforts()
-    if "efforts" in raw:
-        raw_efforts = _as_table(raw["efforts"], "[models.efforts]")
-        for role, effort in raw_efforts.items():
-            role_key = _as_nonempty_str(role, "models.efforts key")
-            efforts[role_key] = _as_nonempty_str(effort, f"models.efforts.{role_key}")
-
-    return ModelsProfile(
-        family=(
-            _as_nonempty_str(raw["family"], "models.family")
-            if "family" in raw
-            else defaults.family
-        ),
-        efforts=efforts,
-        default_brain_dir=(
-            _as_nonempty_str(raw["default_brain_dir"], "models.default_brain_dir")
-            if "default_brain_dir" in raw
-            else defaults.default_brain_dir
-        ),
+    return _parse_dataclass(
+        ModelsProfile,
+        raw,
+        _MODELS_SCHEMA,
+        section_ctx="[models]",
+        field_ctx_prefix="models",
     )
+
+
+_SECTION_PARSERS: dict[str, Callable[[Any], Any]] = {
+    "planning": _table_section(_parse_planning, "[planning]"),
+    "type_check": _table_section(_parse_type_check, "[type_check]"),
+    "suites": _parse_suites,
+    "domains": _table_section(_parse_domains, "[domains]"),
+    "exempt": _table_section(_parse_exempt, "[exempt]"),
+    "paths": _table_section(_parse_paths, "[paths]"),
+    "supervisor": _table_section(_parse_supervisor, "[supervisor]"),
+    "safety": _table_section(_parse_safety, "[safety]"),
+    "models": _table_section(_parse_models, "[models]"),
+}
 
 
 def load_repo_profile(
@@ -808,56 +629,13 @@ def load_repo_profile(
     except (tomllib.TOMLDecodeError, OSError) as exc:
         raise ConductorError(f"Failed to load profile {resolved_path}: {exc}") from exc
 
-    _validate_allowed_keys(raw, _ALLOWED_TOP_LEVEL_SECTIONS, "profile.toml")
-    defaults = RepoProfile()
-
-    return RepoProfile(
-        planning=(
-            _parse_planning(_as_table(raw["planning"], "[planning]"))
-            if "planning" in raw
-            else defaults.planning
-        ),
-        type_check=(
-            _parse_type_check(_as_table(raw["type_check"], "[type_check]"))
-            if "type_check" in raw
-            else defaults.type_check
-        ),
-        suites=(
-            _parse_suites(raw["suites"])
-            if "suites" in raw
-            else defaults.suites
-        ),
-        domains=(
-            _parse_domains(_as_table(raw["domains"], "[domains]"))
-            if "domains" in raw
-            else defaults.domains
-        ),
-        exempt=(
-            _parse_exempt(_as_table(raw["exempt"], "[exempt]"))
-            if "exempt" in raw
-            else defaults.exempt
-        ),
-        paths=(
-            _parse_paths(_as_table(raw["paths"], "[paths]"))
-            if "paths" in raw
-            else defaults.paths
-        ),
-        supervisor=(
-            _parse_supervisor(_as_table(raw["supervisor"], "[supervisor]"))
-            if "supervisor" in raw
-            else defaults.supervisor
-        ),
-        safety=(
-            _parse_safety(_as_table(raw["safety"], "[safety]"))
-            if "safety" in raw
-            else defaults.safety
-        ),
-        models=(
-            _parse_models(_as_table(raw["models"], "[models]"))
-            if "models" in raw
-            else defaults.models
-        ),
-    )
+    _validate_allowed_keys(raw, frozenset(_SECTION_PARSERS), "profile.toml")
+    sections = {
+        name: parser(raw[name])
+        for name, parser in _SECTION_PARSERS.items()
+        if name in raw
+    }
+    return RepoProfile(**sections)
 
 
 __all__ = [
