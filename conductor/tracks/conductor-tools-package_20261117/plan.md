@@ -128,11 +128,11 @@
     - [x] Refactor `scripts/__tests__/test_generate_prompt.py` into a concise repo integration smoke suite testing Python 3.6.8 `os.execvp` shim re-exec, CLI flags/output against live `conductor/profile.toml`, and rejection of `--full`
     - [x] Refactor `scripts/__tests__/test_conductor_auto.py` into a concise repo integration smoke suite testing Python 3.6.8 `os.execvp` shim re-exec, `--dry-run` / CLI contract against live `conductor/profile.toml`, `TestAgyCliContract` (host `agy` check), and removal of `scripts/agent/plan_parser.py` and `scripts/agent/shell_cmd_parser.py`
     - [x] Confirm smoke tests fail against legacy monolithic scripts before shim replacement
-- [ ] Task: Convert `generate-prompt.py` & `conductor-auto.py` to Python-3.6-safe shims and delete `plan_parser.py` (TDD Green phase)
-    - [ ] Replace `scripts/agent/generate-prompt.py` with a thin Python-3.6-safe executable shim (`os.execvp` to `python3.12`/`python3.11`, bootstrapping `scripts/conductor-tools` onto `sys.path`, calling `conductor_tools.prompt_cli:main`, no `_ShimModuleProxy`)
-    - [ ] Replace `scripts/agent/conductor-auto.py` with a thin Python-3.6-safe executable shim (`os.execvp` to `python3.12`/`python3.11`, bootstrapping `scripts/conductor-tools` onto `sys.path`, calling `conductor_tools.auto_cli:main`, no `_ShimModuleProxy`)
-    - [ ] Delete `scripts/agent/plan_parser.py` and `scripts/agent/shell_cmd_parser.py`
-    - [ ] Verify both `python3` (3.6.8 re-exec) and `python3.12` CLI invocations and run integration smoke tests
+- [x] Task: Convert `generate-prompt.py` & `conductor-auto.py` to Python-3.6-safe shims and delete `plan_parser.py` (TDD Green phase) [commit: b702d191]
+    - [x] Replace `scripts/agent/generate-prompt.py` with a thin Python-3.6-safe executable shim (`os.execvp` to `python3.12`/`python3.11`, bootstrapping `scripts/conductor-tools` onto `sys.path`, calling `conductor_tools.prompt_cli:main`, no `_ShimModuleProxy`)
+    - [x] Replace `scripts/agent/conductor-auto.py` with a thin Python-3.6-safe executable shim (`os.execvp` to `python3.12`/`python3.11`, bootstrapping `scripts/conductor-tools` onto `sys.path`, calling `conductor_tools.auto_cli:main`, no `_ShimModuleProxy`)
+    - [x] Delete `scripts/agent/plan_parser.py` and `scripts/agent/shell_cmd_parser.py`
+    - [x] Verify both `python3` (3.6.8 re-exec) and `python3.12` CLI invocations and run integration smoke tests
 - [ ] Task: Update `package.json` scripts (`conductor:prompt`, `conductor:auto`, `test:conductor-tools`, `test:agent:all`) [exempt: infra]
     - [ ] Keep `"conductor:prompt": "python3 scripts/agent/generate-prompt.py"`, add `"conductor:auto": "python3 scripts/agent/conductor-auto.py"` and `"test:conductor-tools": "python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools"`, and include `test:conductor-tools` in `test:agent:all`
     - [ ] Run `npm run test:agent:all` and confirm all portable, integration smoke, and `agent-resolve` tests pass
