@@ -150,3 +150,4 @@
 
 ### Phase: Review Fixes
 - [x] Task: Apply Phase 9-10 review suggestions (fix `review_severity_pattern` pipe character in `scripts/conductor-tools/README.md`, update Section 6 in-process prompt call in `docs/agents/conductor-auto.md`, clarify `--review` label in `conductor/docs/implement-prompt.md`, add `streaming` to `scripts/README.md`) [commit: 8925c006]
+- [x] Task: Apply review suggestions bc1c375
