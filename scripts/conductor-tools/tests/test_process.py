@@ -252,6 +252,14 @@ class TestProcessGroupTerminationAndHelpers(unittest.TestCase):
                 unittest.mock.call(12345, signal.SIGKILL),
             ],
         )
+        self.assertEqual(proc.wait.call_count, 2)
+
+    def test_terminate_process_group_reaps_sigterm_ignoring_child(self) -> None:
+        script = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)"
+        proc = subprocess.Popen([sys.executable, "-c", script], start_new_session=True)
+        time.sleep(0.05)
+        _terminate_process_group(proc.pid, proc=proc, grace_seconds=0.05)
+        self.assertIsNotNone(proc.returncode)
 
     def test_terminate_process_group_fallback_and_error_resilience(self) -> None:
         # 1. os.getpgid raises ProcessLookupError -> falls back to pgid = pid
@@ -497,9 +505,11 @@ class TestDrainStdoutSelectAndReadline(unittest.TestCase):
         r_fd, w_fd = os.pipe()
         sink = _TurnOutputSink(log_handle=io.StringIO(), logger=None, tracker=_StreamJsonTracker())
         stdout_chunks: list[str] = []
+        captured = io.StringIO()
         try:
             with (
                 os.fdopen(r_fd, "r", encoding="utf-8") as reader,
+                contextlib.redirect_stdout(captured),
                 patch("conductor_tools.process._terminate_process_group") as mock_term,
             ):
                 proc = MagicMock()
@@ -519,6 +529,40 @@ class TestDrainStdoutSelectAndReadline(unittest.TestCase):
 
         self.assertIn("timed out", str(ctx.exception).lower())
         mock_term.assert_called_once_with(1005, proc)
+
+    def test_drain_stdout_select_preserves_unicode_line_separators_in_ndjson(self) -> None:
+        r_fd, w_fd = os.pipe()
+        tracker = _StreamJsonTracker()
+        stdout_buf = io.StringIO()
+        logger = DualLogger(stdout_stream=stdout_buf, stderr_stream=io.StringIO())
+        sink = _TurnOutputSink(log_handle=io.StringIO(), logger=logger, tracker=tracker)
+        stdout_chunks: list[str] = []
+
+        payload = (
+            json.dumps(
+                {"event": "result", "result": {"status": "DONE", "response": "lineA\u2028lineB\u2029lineC"}},
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
+        os.write(w_fd, payload.encode("utf-8"))
+        os.close(w_fd)
+        with os.fdopen(r_fd, "r", encoding="utf-8") as reader:
+            proc = MagicMock()
+            proc.pid = 1008
+            proc.stdout = reader
+            _drain_stdout_select(
+                proc=proc,
+                sink=sink,
+                stdout_chunks=stdout_chunks,
+                start_time=time.monotonic(),
+                timeout=5.0,
+                heartbeat_interval=0.0,
+            )
+
+        self.assertTrue(tracker.saw_stream_json)
+        self.assertEqual(tracker.final_response, "lineA\u2028lineB\u2029lineC")
+        self.assertEqual(stdout_chunks, [payload])
 
     def test_drain_stdout_readline_drains_and_enforces_deadline(self) -> None:
         sink = _TurnOutputSink(
@@ -680,8 +724,10 @@ class TestStreamAgyProcessAndRunAgyTurn(unittest.TestCase):
                 unittest.mock.call(3003, signal.SIGKILL),
             ],
         )
+        mock_proc.stdout.close.assert_called_once()
+        mock_proc.stderr.close.assert_called_once()
 
-        # KeyboardInterrupt -> kills process group and re-raises KeyboardInterrupt
+        # KeyboardInterrupt -> kills process group, closes pipes, and re-raises KeyboardInterrupt
         mock_proc_kb = MagicMock()
         mock_proc_kb.pid = 3004
         mock_proc_kb.communicate.side_effect = KeyboardInterrupt()
@@ -696,6 +742,17 @@ class TestStreamAgyProcessAndRunAgyTurn(unittest.TestCase):
                 run_agy_turn(prompt="interrupted", timeout=5.0)
 
         mock_killpg_kb.assert_called_once_with(3004, signal.SIGTERM)
+        mock_proc_kb.stdout.close.assert_called_once()
+        mock_proc_kb.stderr.close.assert_called_once()
+
+        # Popen OSError (e.g. missing agy binary) -> wrapped in ProcessExecutionError
+        with patch(
+            "conductor_tools.process.subprocess.Popen",
+            side_effect=FileNotFoundError("agy not found"),
+        ):
+            with self.assertRaises(ProcessExecutionError) as ctx_err:
+                run_agy_turn(prompt="missing binary", timeout=5.0)
+        self.assertIn("agy not found", str(ctx_err.exception))
 
     def test_streaming_run_agy_turn_stream_json_ndjson(self) -> None:
         ndjson_lines = [

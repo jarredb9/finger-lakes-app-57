@@ -136,6 +136,10 @@ def _terminate_process_group(
                 os.killpg(pgid, signal.SIGKILL)
             except (ProcessLookupError, OSError):
                 pass
+            try:
+                proc.wait(timeout=1.0)
+            except Exception:
+                pass
 
 
 def _has_real_fd(stream_obj: Any) -> bool:
@@ -188,13 +192,13 @@ def _drain_stdout_select(
             decoded = decoder.decode(raw_chunk, final=False)
 
         pending_line += decoded
-        lines_to_emit = pending_line.splitlines(keepends=True)
-        if not eof and lines_to_emit and not lines_to_emit[-1].endswith("\n"):
-            pending_line = lines_to_emit.pop()
-        else:
+        parts = pending_line.split("\n")
+        for part in parts[:-1]:
+            sink.emit_stdout_line(f"{part}\n", stdout_chunks)
+        pending_line = parts[-1]
+        if eof and pending_line:
+            sink.emit_stdout_line(pending_line, stdout_chunks)
             pending_line = ""
-        for line in lines_to_emit:
-            sink.emit_stdout_line(line, stdout_chunks)
         _enforce_deadline(proc, deadline, timeout)
 
 
@@ -263,8 +267,6 @@ def _stream_agy_process(
             wait_rc = proc.wait(timeout=max(0.0, deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
             _terminate_process_group(proc.pid, proc)
-            if stderr_thread is not None:
-                stderr_thread.join(timeout=0.5)
             raise ProcessExecutionError(f"Turn timed out after {timeout}s") from None
 
         if stderr_thread is not None:
@@ -285,6 +287,8 @@ def _stream_agy_process(
         _terminate_process_group(proc.pid, proc)
         raise
     finally:
+        if stderr_thread is not None and stderr_thread.is_alive():
+            stderr_thread.join(timeout=0.5)
         _close_quietly(proc.stdout)
         _close_quietly(proc.stderr)
         _close_quietly(log_handle)
@@ -313,10 +317,13 @@ def run_agy_turn(
         )
     )
 
-    proc = subprocess.Popen(
-        cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        text=True, cwd=work_dir, start_new_session=True,
-    )
+    try:
+        proc = subprocess.Popen(
+            cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, cwd=work_dir, start_new_session=True,
+        )
+    except OSError as exc:
+        raise ProcessExecutionError(f"Failed to launch agy subprocess: {exc}") from exc
 
     if resolved_cfg.stream:
         if resolved_cfg.logger is not None and effective_log_file is not None:
@@ -334,6 +341,9 @@ def run_agy_turn(
     except KeyboardInterrupt:
         _terminate_process_group(proc.pid, proc)
         raise
+    finally:
+        _close_quietly(proc.stdout)
+        _close_quietly(proc.stderr)
 
     if effective_log_file is not None:
         log_handle = open_turn_log(effective_log_file)
