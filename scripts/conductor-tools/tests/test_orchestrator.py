@@ -1,7 +1,9 @@
-"""Unit tests for `conductor_tools.orchestrator` (TDD Red phase)."""
+"""Unit tests for `conductor_tools.orchestrator` turn dispatchers and skip-gate predicates."""
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -32,7 +34,8 @@ from conductor_tools.models import (
     TaskInfo,
     TurnStreamConfig,
 )
-from conductor_tools.profile import RepoProfile, SupervisorProfile
+from conductor_tools.profile import ModelsProfile, RepoProfile, SupervisorProfile
+from conductor_tools.streaming import DualLogger
 
 
 _DEFAULT_PLAN_MD = """# Demo Track Plan
@@ -960,8 +963,11 @@ class TestTier2ExecutionDispatch(unittest.TestCase):
     def test_bounded_verification_repair_succeeds_in_one_turn(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            _create_synthetic_track(root, "demo", plan_md=self._COMPLETED_PLAN_MD)
-            stream_cfg = TurnStreamConfig(stream=True)
+            track_dir = _create_synthetic_track(root, "demo", plan_md=self._COMPLETED_PLAN_MD)
+            runner_log = track_dir / "logs" / "conductor-auto.log"
+            err_buf = io.StringIO()
+            logger = DualLogger(log_file=runner_log, stderr_stream=err_buf)
+            stream_cfg = TurnStreamConfig(stream=True, logger=logger)
             prof = RepoProfile()
             repair_log_paths: list[str] = []
 
@@ -1025,13 +1031,20 @@ class TestTier2ExecutionDispatch(unittest.TestCase):
             self.assertEqual(mock_verify.call_count, 2)
             mock_audit.assert_called_once()
             mock_revert.assert_not_called()
+            # Bounded repair notice is routed through DualLogger (timestamped stderr + runner log)
+            self.assertIn("Red syntax error", err_buf.getvalue())
+            self.assertIn("dispatching 1 bounded verification repair turn", err_buf.getvalue())
+            self.assertTrue(runner_log.is_file())
+            self.assertIn("Red syntax error", runner_log.read_text(encoding="utf-8"))
 
     def test_post_repair_dirty_tree_raises_and_reverts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             track_dir = _create_synthetic_track(root, "demo", plan_md=self._COMPLETED_PLAN_MD)
+            stderr_buf = io.StringIO()
 
             with (
+                contextlib.redirect_stderr(stderr_buf),
                 patch.object(orchestrator, "verify_git_commit", return_value="base001"),
                 patch.object(orchestrator, "generate_turn_prompt", return_value="EXEC PROMPT"),
                 patch.object(orchestrator, "run_agy_turn", return_value=(0, "ok", "")),
@@ -1059,6 +1072,7 @@ class TestTier2ExecutionDispatch(unittest.TestCase):
 
             self.assertEqual(mock_verify.call_count, 1)
             mock_revert.assert_called_once_with(track_dir, 1, 1, cwd=root)
+            self.assertIn("Initial failure", stderr_buf.getvalue())
 
     def test_repair_subprocess_crash_propagates_without_reverting_plan(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1066,6 +1080,7 @@ class TestTier2ExecutionDispatch(unittest.TestCase):
             _create_synthetic_track(root, "demo", plan_md=self._COMPLETED_PLAN_MD)
 
             with (
+                contextlib.redirect_stderr(io.StringIO()),
                 patch.object(orchestrator, "verify_git_commit", return_value="base001"),
                 patch.object(orchestrator, "generate_turn_prompt", return_value="EXEC PROMPT"),
                 patch.object(orchestrator, "run_agy_turn", return_value=(0, "ok", "")),
@@ -1104,6 +1119,7 @@ class TestTier2ExecutionDispatch(unittest.TestCase):
             _init_git_repo(root, commit_msg="conductor(plan): mark Phase 1 Task 1 complete")
 
             with (
+                contextlib.redirect_stderr(io.StringIO()),
                 patch.object(orchestrator, "generate_turn_prompt", return_value="EXEC PROMPT"),
                 patch.object(orchestrator, "run_agy_turn", return_value=(0, "ok", "")),
                 patch.object(
@@ -1439,6 +1455,57 @@ class TestGate2ReviewDispatch(unittest.TestCase):
             self.assertTrue(result.has_critical_or_high)
             self.assertEqual(result.findings, ("### BLOCKER: Missing check",))
             self.assertEqual(result.exit_code, 2)
+
+    def test_rerun_review_ignores_stale_log_conversation_id_and_uses_profile_brain_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            track_dir = _create_synthetic_track(root, "demo")
+            profile_brain = root / "profile-brain"
+            profile_brain.mkdir()
+            log_path = track_dir / "logs" / "phase-1-review.log"
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            log_path.write_text(
+                json.dumps({"event": "init", "conversation_id": "conv-stale-run-1"}) + "\n",
+                encoding="utf-8",
+            )
+            report_path = track_dir / "phase-1-review.md"
+            custom_profile = RepoProfile(
+                models=ModelsProfile(default_brain_dir=str(profile_brain))
+            )
+
+            # Case 1: Re-run appends a fresh NDJSON init event -> returns run 2 ID, not stale run 1
+            def fake_run_appends_ndjson(*args: object, **kwargs: object) -> tuple[int, str, str]:
+                with open(kwargs["log_file"], "a", encoding="utf-8") as fh:
+                    fh.write(
+                        json.dumps({"event": "init", "conversation_id": "conv-fresh-run-2"}) + "\n"
+                    )
+                report_path.write_text("## Review\n### Medium: OK\n", encoding="utf-8")
+                return (0, "ok", "")
+
+            with (
+                patch.dict(os.environ, {streaming.BRAIN_DIR_ENV_VAR: ""}, clear=False),
+                patch.object(orchestrator, "run_agy_turn", side_effect=fake_run_appends_ndjson),
+            ):
+                res1 = orchestrator.dispatch_gate2_review(
+                    "demo", 1, cwd=root, brain_dir=None, profile=custom_profile
+                )
+            self.assertEqual(res1.conversation_id, "conv-fresh-run-2")
+
+            # Case 2: Re-run writes plain buffered output (no new NDJSON) -> falls back to profile default_brain_dir
+            def fake_run_plain_append(*args: object, **kwargs: object) -> tuple[int, str, str]:
+                with open(kwargs["log_file"], "a", encoding="utf-8") as fh:
+                    fh.write("=== AGY TURN ===\nplain output\n")
+                (profile_brain / "conv-from-profile-brain").mkdir()
+                return (0, "## Review\n### Low: Nit\n", "")
+
+            with (
+                patch.dict(os.environ, {streaming.BRAIN_DIR_ENV_VAR: ""}, clear=False),
+                patch.object(orchestrator, "run_agy_turn", side_effect=fake_run_plain_append),
+            ):
+                res2 = orchestrator.dispatch_gate2_review(
+                    "demo", 1, cwd=root, brain_dir=None, profile=custom_profile
+                )
+            self.assertEqual(res2.conversation_id, "conv-from-profile-brain")
 
     def test_gate2_failure_modes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

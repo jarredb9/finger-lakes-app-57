@@ -414,6 +414,63 @@ class TestRepoRootProfileAndStartupValidation(unittest.TestCase):
             mock_g1.assert_not_called()
             mock_g2.assert_not_called()
 
+    def test_direct_track_path_outside_tracks_dir_and_shadowed_archive_preserve_track_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _write_synthetic_repo(Path(tmp) / "repo")
+            plan_text = (
+                "# Implementation Plan: Custom Track\n\n"
+                "## Phase 1: Custom Scope\n"
+                "- [ ] Task: Implement feature (Green phase)\n"
+                "- [ ] Task: Conductor - User Manual Verification 'Phase 1: Custom Scope' (Protocol in workflow.md)\n"
+            )
+
+            # 1. Direct path outside conductor/tracks and conductor/archive
+            custom_track = root / "custom-tracks" / "ext-track"
+            custom_track.mkdir(parents=True)
+            (custom_track / "plan.md").write_text(plan_text, encoding="utf-8")
+            (custom_track / "spec.md").write_text("# Custom Spec\n", encoding="utf-8")
+
+            with (
+                patch.object(auto_cli, "dispatch_tier1_planning", return_value=True) as mock_t1,
+                patch.object(auto_cli, "dispatch_tier2_execution", return_value=True) as mock_t2,
+            ):
+                rc_ext, stdout_ext, stderr_ext = _run_main(
+                    ["-C", str(root), "custom-tracks/ext-track", "--phase", "1", "--task", "1"]
+                )
+            self.assertEqual(rc_ext, 0, msg=stderr_ext)
+            self.assertIn("ext-track", stdout_ext)
+            self.assertEqual(mock_t1.call_args.kwargs["track_name"], str(custom_track.resolve()))
+            self.assertEqual(mock_t2.call_args.kwargs["track_name"], str(custom_track.resolve()))
+
+            # Verify downstream orchestrator/templates resolve that exact track_ref without crashing
+            with (
+                patch.object(orchestrator, "run_agy_turn", return_value=(0, "ok", "")) as mock_agy,
+                patch.object(orchestrator, "assert_post_plan_invariants", return_value=None),
+            ):
+                self.assertTrue(
+                    orchestrator.dispatch_tier1_planning(
+                        mock_t1.call_args.kwargs["track_name"], 1, 1, cwd=root
+                    )
+                )
+            mock_agy.assert_called_once()
+
+            # 2. Archived track shadowed by an active track with the exact same basename
+            shadowed_archive = root / "conductor" / "archive" / "alpha-track_20261117"
+            shadowed_archive.mkdir(parents=True)
+            (shadowed_archive / "plan.md").write_text(plan_text, encoding="utf-8")
+            (shadowed_archive / "spec.md").write_text("# Archived Spec\n", encoding="utf-8")
+
+            with patch.object(
+                auto_cli,
+                "dispatch_gate2_review",
+                return_value=_clean_review(shadowed_archive, 1),
+            ) as mock_g2:
+                rc_arch, _stdout_arch, stderr_arch = _run_main(
+                    ["-C", str(root), "conductor/archive/alpha-track_20261117", "--review-only", "--phase", "1"]
+                )
+            self.assertEqual(rc_arch, 0, msg=stderr_arch)
+            self.assertEqual(mock_g2.call_args.kwargs["track_name"], str(shadowed_archive.resolve()))
+
 
 class TestPreflightCleanlinessGate(unittest.TestCase):
     """Verify pre-flight git working-tree cleanliness checks."""

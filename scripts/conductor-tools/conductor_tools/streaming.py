@@ -349,7 +349,11 @@ class _TurnOutputSink:
 # --- Conversation ID & Brain Snapshotting ---
 
 
-def extract_conversation_id_from_log(log_path: Optional[Union[Path, str]]) -> Optional[str]:
+def extract_conversation_id_from_log(
+    log_path: Optional[Union[Path, str]],
+    *,
+    start_offset: int = 0,
+) -> Optional[str]:
     """Extract a conversation_id from an NDJSON turn log, preferring `init` over `result`."""
     if log_path is None:
         return None
@@ -358,9 +362,15 @@ def extract_conversation_id_from_log(log_path: Optional[Union[Path, str]]) -> Op
         return None
     result_cid: Optional[str] = None
     try:
-        with open(target, "r", encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                payload = _parse_json_object(line)
+        offset = max(0, int(start_offset))
+        file_size = target.stat().st_size
+        if offset > file_size:
+            offset = 0
+        with open(target, "rb") as fh:
+            if offset:
+                fh.seek(offset)
+            for raw_line in fh:
+                payload = _parse_json_object(raw_line.decode("utf-8", errors="replace"))
                 if payload is None:
                     continue
                 event = payload.get("event")

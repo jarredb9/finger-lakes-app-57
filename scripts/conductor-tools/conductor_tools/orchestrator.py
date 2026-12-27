@@ -420,11 +420,14 @@ def dispatch_tier2_execution(
             revert_false_task_completion(track_dir, phase_num, task_num, cwd=work_dir)
             raise
 
-        print(
+        repair_notice = (
             f"Verification/audit failed for Phase {phase_num} Task {task_num} ({first_err}); "
-            "dispatching 1 bounded verification repair turn.",
-            file=sys.stderr,
+            "dispatching 1 bounded verification repair turn."
         )
+        if stream_config is not None and stream_config.logger is not None:
+            stream_config.logger.log_error(repair_notice)
+        else:
+            print(f"[conductor-auto] {repair_notice}", file=sys.stderr)
         dispatch_verification_repair_turn(
             track_name,
             phase_num,
@@ -538,7 +541,21 @@ def dispatch_gate2_review(
         except OSError:
             prior_mtime_ns = None
 
-    before_dirs = snapshot_brain_dirs(brain_dir=brain_dir)
+    prior_log_ino: Optional[int] = None
+    prior_log_size: int = 0
+    if log_file.is_file():
+        try:
+            log_st = log_file.stat()
+            prior_log_ino = log_st.st_ino
+            prior_log_size = log_st.st_size
+        except OSError:
+            prior_log_ino = None
+            prior_log_size = 0
+
+    before_dirs = snapshot_brain_dirs(
+        brain_dir=brain_dir,
+        default_brain_dir=prof.models.default_brain_dir,
+    )
     start_ts = time.time()
 
     prompt = generate_turn_prompt(
@@ -558,10 +575,21 @@ def dispatch_gate2_review(
         log_file=log_file,
         stream_config=stream_config,
     )
-    conv_id = extract_conversation_id_from_log(log_file) or capture_conversation_id(
+    log_offset = 0
+    if prior_log_ino is not None and log_file.is_file():
+        try:
+            cur_log_st = log_file.stat()
+            if cur_log_st.st_ino == prior_log_ino and cur_log_st.st_size >= prior_log_size:
+                log_offset = prior_log_size
+        except OSError:
+            log_offset = 0
+    conv_id = extract_conversation_id_from_log(
+        log_file, start_offset=log_offset
+    ) or capture_conversation_id(
         before_dirs,
         brain_dir=brain_dir,
         min_mtime=start_ts - 2.0,
+        default_brain_dir=prof.models.default_brain_dir,
     )
     if ret != 0:
         raise ProcessExecutionError(

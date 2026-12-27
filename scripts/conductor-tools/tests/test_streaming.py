@@ -921,6 +921,33 @@ class TestExtractConversationIdFromLog(unittest.TestCase):
             noisy.write_bytes(raw_bytes)
             self.assertEqual(extract_conversation_id_from_log(noisy), "cid-recovered")
 
+    def test_start_offset_scans_only_appended_turn_and_clamps_on_truncation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            log_path = Path(tmpdir) / "multi-turn.log"
+            turn1 = json.dumps({"event": "init", "conversation_id": "cid-turn-1"}) + "\n"
+            log_path.write_text(turn1, encoding="utf-8")
+            offset_after_t1 = log_path.stat().st_size
+
+            # Nothing appended since turn 1 -> returns None instead of stale cid-turn-1
+            self.assertIsNone(
+                extract_conversation_id_from_log(log_path, start_offset=offset_after_t1)
+            )
+
+            # Turn 2 appends a fresh init event -> returns cid-turn-2
+            turn2 = json.dumps({"event": "init", "conversation_id": "cid-turn-2"}) + "\n"
+            with open(log_path, "a", encoding="utf-8") as fh:
+                fh.write(turn2)
+            self.assertEqual(
+                extract_conversation_id_from_log(log_path, start_offset=offset_after_t1),
+                "cid-turn-2",
+            )
+
+            # Offset past EOF (e.g. after log truncation/rotation) clamps to 0
+            self.assertEqual(
+                extract_conversation_id_from_log(log_path, start_offset=999_999),
+                "cid-turn-1",
+            )
+
 
 class TestBrainDirSnapshotting(unittest.TestCase):
     """Verify resolve_brain_dir precedence, snapshot_brain_dirs, and capture_conversation_id."""

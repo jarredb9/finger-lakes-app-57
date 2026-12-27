@@ -442,6 +442,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 1
 
     track_name = track_dir.name
+    re_resolved = resolve_track_dir(track_name, repo_root, planning=profile.planning)
+    dispatch_track_ref = (
+        track_name
+        if re_resolved is not None and re_resolved == track_dir
+        else str(track_dir)
+    )
     track_plan = parse_track_plan(track_dir, track_name=track_name)
     phases = track_plan.phases
 
@@ -510,7 +516,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             )
             return 0
         return _dispatch_gate2(
-            track_name=track_name,
+            track_name=dispatch_track_ref,
             phase_num=active_phase.phase_num,
             review_model=models["review"],
             timeout_sec=timeout_sec,
@@ -562,7 +568,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     f"Task {task.task_num}: {task.description}"
                 )
                 dispatch_tier1_planning(
-                    track_name=track_name,
+                    track_name=dispatch_track_ref,
                     phase_num=active_phase.phase_num,
                     task_num=task.task_num,
                     plan_model=models["plan"],
@@ -578,7 +584,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 f"Task {task.task_num}: {task.description}"
             )
             dispatch_tier2_execution(
-                track_name=track_name,
+                track_name=dispatch_track_ref,
                 phase_num=active_phase.phase_num,
                 task_num=task.task_num,
                 exec_model=models["exec"],
@@ -625,7 +631,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
     try:
         cp_sha = dispatch_gate1_checkpoint(
-            track_name=track_name,
+            track_name=dispatch_track_ref,
             phase_num=active_phase.phase_num,
             checkpoint_model=models["checkpoint"],
             timeout=timeout_sec,
@@ -650,7 +656,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
 
     return _dispatch_gate2(
-        track_name=track_name,
+        track_name=dispatch_track_ref,
         phase_num=active_phase.phase_num,
         review_model=models["review"],
         timeout_sec=timeout_sec,
