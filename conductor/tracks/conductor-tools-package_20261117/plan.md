@@ -103,9 +103,9 @@
 - [x] Task: Write failing unit tests for `auto_cli.py` (TDD Red phase) [commit: 8a055fee]
     - [x] Create `scripts/conductor-tools/tests/test_auto_cli.py` testing `conductor-auto` CLI flags (`-C`/`--repo-root`, `--dry-run`, `--force-plan`, `--skip-plan`, `--timeout`, `--heartbeat`, `--no-review`, `--force-review`, `--review-only`, `--auto-recover`, `--brain-dir`, model flags), erroring cleanly on `--task <checkpoint_num>`, and synthetic-repo `--dry-run` without `conductor/profile.toml` (verifying 1:1 behavioral parity across all 179 legacy test methods from `test_conductor_auto.py` / `test_generate_prompt.py`)
     - [x] Run `python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools -p "test_auto_cli.py"` and confirm expected failures
-- [ ] Task: Implement `auto_cli.py` (TDD Green phase)
-    - [ ] Implement `scripts/conductor-tools/conductor_tools/auto_cli.py` with `-C`/`--repo-root`, `--brain-dir`, non-zero error on `--task <checkpoint_num>`, and full CLI parity (without `--unattended`), delegating turn execution to `orchestrator`, model config to `process.resolve_model_config`, and workspace/track resolution to `git_scope` / `parser` 
-    - [ ] Run `python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools` and confirm all Phase 7 tests pass
+- [x] Task: Implement `auto_cli.py` (TDD Green phase) [commit: a1d39a24]
+    - [x] Implement `scripts/conductor-tools/conductor_tools/auto_cli.py` with `-C`/`--repo-root`, `--brain-dir`, non-zero error on `--task <checkpoint_num>`, and full CLI parity (without `--unattended`), delegating turn execution to `orchestrator`, model config to `process.resolve_model_config`, and workspace/track resolution to `git_scope` / `parser` 
+    - [x] Run `python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools` and confirm all Phase 7 tests pass
 - [ ] Task: Conductor - User Manual Verification 'Phase 7: Turn Orchestrator & conductor-auto CLI' (Protocol in workflow.md)
 
 ## Phase 8: Module Compaction, Seam Deepening & Helper Deduplication
