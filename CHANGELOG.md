@@ -54,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Pruned 10 deprecated RPCs along with legacy follow table fallback queries from database schemas and client service integrations ([#87](https://github.com/jarredb9/finger-lakes-app-57/issues/87), [ADR-0007](docs/adr/0007-security-invoker-rpc-boundary-and-catalog-immutability.md)).
 
 ### Fixed
+* Healed poisoned `false` amenity flags in Standalone Mode IndexedDB caches via a `version: 3` store migration and normalized omitted Google Places amenity attributes to explicit `null` ([#73](https://github.com/jarredb9/finger-lakes-app-57/issues/73)).
 * Resolved Gemini AI Insights enrichment failures by updating model endpoints to active 2026 models and dispatching API keys via the `x-goog-api-key` header to eliminate authorization rejection and fallback boilerplate persistence ([#159](https://github.com/jarredb9/finger-lakes-app-57/issues/159)).
 * Fixed Google Maps places autocomplete mock contract in secretless CI to resolve E2E trip creation dialog timeout across Chromium, Firefox, and WebKit runners ([#149](https://github.com/jarredb9/finger-lakes-app-57/pull/149), [#155](https://github.com/jarredb9/finger-lakes-app-57/pull/155)).
 * Guarded Google Maps fallback against live SDK network loading and unauthenticated crashes during secretless Dependabot CI and WebKit service worker test runs ([#149](https://github.com/jarredb9/finger-lakes-app-57/pull/149), [#127](https://github.com/jarredb9/finger-lakes-app-57/pull/127)).
