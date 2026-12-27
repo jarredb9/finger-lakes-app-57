@@ -30,7 +30,7 @@ from conductor_tools.process import (  # noqa: E402
 )
 
 _TIMESTAMP_PREFIX_RE = re.compile(
-    r"^\[(?:\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}:\d{2}\]", re.MULTILINE
+    r"\[(?:\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}:\d{2}\]"
 )
 
 _REEXEC_HARNESS = r"""
@@ -410,10 +410,10 @@ class TestConductorAutoLiveProfileSmoke(unittest.TestCase):
             res_py3 = _run_cli(args, python_exe=py3)
             res_py312 = _run_cli(args, python_exe=py312)
             self.assertEqual(res_py3.returncode, res_py312.returncode)
-            self.assertEqual(
-                _TIMESTAMP_PREFIX_RE.sub("[TS]", res_py3.stdout),
-                _TIMESTAMP_PREFIX_RE.sub("[TS]", res_py312.stdout),
-            )
+            norm_py3_stdout = _TIMESTAMP_PREFIX_RE.sub("[TS]", res_py3.stdout)
+            norm_py312_stdout = _TIMESTAMP_PREFIX_RE.sub("[TS]", res_py312.stdout)
+            self.assertIn("[TS]", norm_py3_stdout)
+            self.assertEqual(norm_py3_stdout, norm_py312_stdout)
             self.assertEqual(
                 _TIMESTAMP_PREFIX_RE.sub("[TS]", res_py3.stderr),
                 _TIMESTAMP_PREFIX_RE.sub("[TS]", res_py312.stderr),

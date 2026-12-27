@@ -348,6 +348,7 @@ def _parse_efforts(val: Any, ctx: str) -> dict[str, str]:
     """Parse `[models.efforts]` overrides onto built-in role effort defaults."""
     raw_efforts = _as_table(val, f"[{ctx}]")
     efforts = _default_efforts()
+    _validate_allowed_keys(raw_efforts, frozenset(efforts), f"[{ctx}]")
     for role, effort in raw_efforts.items():
         role_key = _as_nonempty_str(role, f"{ctx} key")
         efforts[role_key] = _as_nonempty_str(effort, f"{ctx}.{role_key}")

@@ -828,6 +828,17 @@ class TestGitDiffStatusAndCleanliness(unittest.TestCase):
             committed = set(_git(repo, "show", "--name-only", "--pretty=", "HEAD").splitlines())
             self.assertEqual(committed, {"a.txt", "sub/b.txt"})
 
+            # Pre-staged unrelated files must NOT be swept into a scoped commit
+            (repo / "unrelated.txt").write_text("dirty staged\n", encoding="utf-8")
+            _git(repo, "add", "unrelated.txt")
+            (repo / "a.txt").write_text("alpha updated\n", encoding="utf-8")
+            git_add_and_commit(["a.txt"], "conductor(plan): update only a.txt", cwd=repo)
+            second_committed = set(
+                _git(repo, "show", "--name-only", "--pretty=", "HEAD").splitlines()
+            )
+            self.assertEqual(second_committed, {"a.txt"})
+            self.assertIn("unrelated.txt", _git(repo, "diff", "--cached", "--name-only"))
+
         with patch(
             "subprocess.run",
             return_value=subprocess.CompletedProcess(

@@ -371,6 +371,7 @@ review = "high"
             ("unknown_supervisor_key", '[supervisor]\nbogus = "x"\n'),
             ("unknown_safety_key", '[safety]\nbogus = []\n'),
             ("unknown_models_key", '[models]\nbogus = "x"\n'),
+            ("unknown_models_effort_role", '[models.efforts]\nplann = "high"\n'),
             ("bool_for_float", "[supervisor]\ndefault_timeout_seconds = true\n"),
             ("bool_for_int", "[domains.ui]\npriority = true\n"),
             ("string_for_list", '[paths]\ntest_dirs = "tests"\n'),

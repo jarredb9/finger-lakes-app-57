@@ -446,7 +446,7 @@ def git_add_and_commit(
     if not str_paths:
         raise ProcessExecutionError("Cannot commit with empty path list")
     _run_git_checked(["add", "--", *str_paths], cwd)
-    _run_git_checked(["commit", "-m", message], cwd)
+    _run_git_checked(["commit", "--only", "-m", message, "--", *str_paths], cwd)
 
 
 # ---------------------------------------------------------------------------
