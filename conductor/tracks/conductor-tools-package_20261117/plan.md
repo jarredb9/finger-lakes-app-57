@@ -133,9 +133,9 @@
     - [x] Replace `scripts/agent/conductor-auto.py` with a thin Python-3.6-safe executable shim (`os.execvp` to `python3.12`/`python3.11`, bootstrapping `scripts/conductor-tools` onto `sys.path`, calling `conductor_tools.auto_cli:main`, no `_ShimModuleProxy`)
     - [x] Delete `scripts/agent/plan_parser.py` and `scripts/agent/shell_cmd_parser.py`
     - [x] Verify both `python3` (3.6.8 re-exec) and `python3.12` CLI invocations and run integration smoke tests
-- [ ] Task: Update `package.json` scripts (`conductor:prompt`, `conductor:auto`, `test:conductor-tools`, `test:agent:all`) [exempt: infra]
-    - [ ] Keep `"conductor:prompt": "python3 scripts/agent/generate-prompt.py"`, add `"conductor:auto": "python3 scripts/agent/conductor-auto.py"` and `"test:conductor-tools": "python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools"`, and include `test:conductor-tools` in `test:agent:all`
-    - [ ] Run `npm run test:agent:all` and confirm all portable, integration smoke, and `agent-resolve` tests pass
+- [x] Task: Update `package.json` scripts (`conductor:prompt`, `conductor:auto`, `test:conductor-tools`, `test:agent:all`) [exempt: infra] [commit: 121c8971]
+    - [x] Keep `"conductor:prompt": "python3 scripts/agent/generate-prompt.py"`, add `"conductor:auto": "python3 scripts/agent/conductor-auto.py"` and `"test:conductor-tools": "python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools"`, and include `test:conductor-tools` in `test:agent:all`
+    - [x] Run `npm run test:agent:all` and confirm all portable, integration smoke, and `agent-resolve` tests pass
 - [ ] Task: Conductor - User Manual Verification 'Phase 9: Python-3.6-Safe CLI Shims, plan_parser.py Removal & Integration Smoke Suites' (Protocol in workflow.md)
 
 ## Phase 10: Documentation Synchronization
