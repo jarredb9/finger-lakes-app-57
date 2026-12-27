@@ -17,8 +17,9 @@ def _default_efforts() -> dict[str, str]:
     return {
         "plan": "high",
         "exec": "high",
+        "repair": "high",
         "checkpoint": "medium",
-        "review": "high",
+        "review": "xhigh",
     }
 
 
@@ -230,9 +231,10 @@ class SafetyProfile:
 
 @dataclass(frozen=True, slots=True)
 class ModelsProfile:
-    """Default model family, per-role efforts, and brain directory configuration."""
+    """Default model family, per-role model families, efforts, and brain directory configuration."""
 
-    family: str = "gemini-4-hydrogen"
+    family: str = "gemini-helium"
+    roles: dict[str, str] = field(default_factory=dict)
     efforts: dict[str, str] = field(default_factory=_default_efforts)
     default_brain_dir: str = "~/.gemini/antigravity-cli/brain"
 
@@ -342,6 +344,18 @@ def _as_regex_tuple(val: Any, ctx: str) -> tuple[str, ...]:
     for idx, pat in enumerate(patterns):
         _compile_regex(pat, f"{ctx}[{idx}]")
     return patterns
+
+
+def _parse_roles(val: Any, ctx: str) -> dict[str, str]:
+    """Parse `[models.roles]` per-role model family overrides."""
+    raw_roles = _as_table(val, f"[{ctx}]")
+    allowed_roles = frozenset(_default_efforts())
+    _validate_allowed_keys(raw_roles, allowed_roles, f"[{ctx}]")
+    roles: dict[str, str] = {}
+    for role, model_family in raw_roles.items():
+        role_key = _as_nonempty_str(role, f"{ctx} key")
+        roles[role_key] = _as_nonempty_str(model_family, f"{ctx}.{role_key}")
+    return roles
 
 
 def _parse_efforts(val: Any, ctx: str) -> dict[str, str]:
@@ -464,6 +478,7 @@ _SAFETY_SCHEMA: dict[str, _FieldValidator] = {
 
 _MODELS_SCHEMA: dict[str, _FieldValidator] = {
     "family": _as_nonempty_str,
+    "roles": _parse_roles,
     "efforts": _parse_efforts,
     "default_brain_dir": _as_nonempty_str,
 }

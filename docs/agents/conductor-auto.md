@@ -17,7 +17,7 @@ Unattended multi-task execution runner for Conductor tracks, orchestrating seque
 - **In-Process Core Seam:** `orchestrator.py` and `supervisor.py` invoke `conductor_tools.templates` and `conductor_tools.strategy` directly in-process with zero subprocess or `importlib` coupling.
 - **Safe `shell=False` Command Parsing:** Verification commands are parsed through `_shell_cmd.parse_verification_commands()` and executed without shell interpolation (`shell=False`), blocking disallowed env overrides and validating working directories.
 - **Bounded Workspace & Brain Discovery:** `git_scope.resolve_repo_root()` enforces `.git`-boundary-guarded workspace discovery (supporting `-C` / `--repo-root`), while Gate 2 brain snapshotting honors `--brain-dir` / `CONDUCTOR_BRAIN_DIR` (falling back to `profile.models.default_brain_dir`).
-- **Strict `agy` Flag Ordering:** `build_agy_command()` always places `--mode`, `--model`, `--dangerously-skip-permissions`, `--output-format`, and `--print-timeout` strictly before `--print <prompt>` so multi-kilobyte prompts never collide with CLI option parsing.
+- **Strict `agy` Flag Ordering:** `build_agy_command()` always places `--mode`, `--model`, `--dangerously-skip-permissions`, optional `--effort`, `--output-format`, and `--print-timeout` strictly before `--print <prompt>` so multi-kilobyte prompts never collide with CLI option parsing.
 - **Process Group Isolation & Timeouts:** Each `agy` turn runs in its own POSIX process group (`start_new_session=True`) with a configurable wall-clock timeout (default `30m` / `1800.0s` from `conductor/profile.toml`) forwarded to `agy` via `--print-timeout`. On timeout or `SIGINT`, `_terminate_process_group()` sends `SIGTERM` followed by `SIGKILL` (after a 2-second grace window) to the entire process group, preventing orphaned container or subshell processes.
 - **Live Streaming, Heartbeats & Dual Logging (`DualLogger`):** Streamed turns use `--output-format stream-json` (`_StreamJsonTracker`) to display real-time session IDs, tool invocations, durations, and live `stderr` notices, paired with a periodic `--heartbeat` status line (default `30s`) during silent intervals. Timestamped runner banners (`log_banner`), status updates (`log_status`), and errors (`log_error`) alongside unredacted turn transcripts (prompt, raw NDJSON stdout, live stderr, exit code) are persisted under `conductor/tracks/<track>/logs/`:
   - `conductor-auto.log` (runner-level banners, status updates, and errors)
@@ -118,11 +118,12 @@ conductor-auto [track] [flags]
 | `--auto-recover` | `false` | Dispatch a single recovery turn if Tier 2 leaves dirty uncommitted changes, or a bounded repair turn (`logs/phase-<N>-task-<M>-repair.log`) on `SupervisorInvariantError`. |
 | `--timeout <duration>` | `30m` (`1800.0s` in `conductor/profile.toml`) | Per-turn subprocess timeout (`30m`, `900s`, `900`, `1h`). |
 | `--heartbeat <duration>` | `30s` | Heartbeat interval during silent `agy` turns (`30s`, `1m`, `0` to disable). |
-| `--model-family <family>` | `gemini-4-hydrogen` | Base model family composed with `profile.models.efforts`. |
-| `--plan-model <model>` | `gemini-4-hydrogen-high` | Override model for Tier 1 planning turns. |
-| `--exec-model <model>` | `gemini-4-hydrogen-high` | Override model for Tier 2 execution and `--auto-recover` turns. |
-| `--checkpoint-model <model>` | `gemini-4-hydrogen-medium` | Override model for Gate 1 checkpoint turns. |
-| `--review-model <model>` | `gemini-4-hydrogen-high` | Override model for Gate 2 review turns. |
+| `--model-family <family>` | `gemini-helium` | Base model family composed with `profile.models.efforts` (overrides `[models.roles]` when passed). |
+| `--plan-model <model>` | `gemini-4-neon-high` | Override model for Tier 1 planning turns (`conductor/profile.toml` default; package fallback `gemini-helium-high`). |
+| `--exec-model <model>` | `gemini-helium-high` | Override model for Tier 2 execution and dirty-tree recovery turns. |
+| `--repair-model <model>` | `gemini-4-neon-high` | Override model for bounded Tier 2 verification repair turns (`conductor/profile.toml` default; package fallback `gemini-helium-high`). |
+| `--checkpoint-model <model>` | `gemini-helium-medium` | Override model for Gate 1 checkpoint turns. |
+| `--review-model <model>` | `gemini-4-carbon-medium` | Override model for Gate 2 review turns (`conductor/profile.toml` default; package fallback `gemini-helium-xhigh`). |
 | `--dry-run` | `false` | Parse `plan.md` and print planned turns, models, and gate decisions without invoking `agy`. |
 
 ---
@@ -137,39 +138,64 @@ conductor-auto [track] [flags]
 
 ---
 
-## 5. Composable Model Matrix & Quota Pool Separation
+## 5. Heterogeneous Model Matrix, Effort Selection & Unified Quota
 
-### 5.1 `gemini-4-hydrogen` Model Matrix
-Model configuration is declared in [`conductor/profile.toml`](../../conductor/profile.toml) under `[models]` and `[models.efforts]`:
+### 5.1 Repository Model Matrix (`conductor/profile.toml`)
+Model configuration is declared in [`conductor/profile.toml`](../../conductor/profile.toml) under `[models]`, `[models.roles]`, and `[models.efforts]`:
 
 ```toml
 [models]
-family = "gemini-4-hydrogen"
+family = "gemini-helium"
 default_brain_dir = "~/.gemini/antigravity-cli/brain"
 
+[models.roles]
+plan = "gemini-4-neon"        # -> gemini-4-neon-high
+exec = "gemini-helium"        # -> gemini-helium-high
+repair = "gemini-4-neon"      # -> gemini-4-neon-high
+checkpoint = "gemini-helium"  # -> gemini-helium-medium
+review = "gemini-4-carbon"    # -> gemini-4-carbon-medium
+
 [models.efforts]
-plan = "high"         # -> gemini-4-hydrogen-high
-exec = "high"         # -> gemini-4-hydrogen-high
-checkpoint = "medium" # -> gemini-4-hydrogen-medium
-review = "high"       # -> gemini-4-hydrogen-high
+plan = "high"
+exec = "high"
+repair = "high"
+checkpoint = "medium"
+review = "medium"
 ```
 
-`process.resolve_model_config()` resolves each role using **4-tier precedence** (highest to lowest):
-1. **Per-role CLI flag:** `--<role>-model` (`--plan-model`, `--exec-model`, `--checkpoint-model`, `--review-model`)
-2. **Per-role environment variable:** `CONDUCTOR_<ROLE>_MODEL` (`CONDUCTOR_PLAN_MODEL`, `CONDUCTOR_EXEC_MODEL`, `CONDUCTOR_CHECKPOINT_MODEL`, `CONDUCTOR_REVIEW_MODEL`)
-3. **Family override + profile effort:** `--model-family` / `CONDUCTOR_MODEL_FAMILY` + `profile.models.efforts[role]`
-4. **Profile default:** `profile.models.family` (`gemini-4-hydrogen`) + `profile.models.efforts[role]`
+`process.resolve_model_config()` resolves each role (`plan`, `exec`, `repair`, `checkpoint`, `review`) using **5-tier precedence** (highest to lowest):
+1. **Per-role CLI flag:** `--<role>-model` (`--plan-model`, `--exec-model`, `--repair-model`, `--checkpoint-model`, `--review-model`)
+2. **Per-role environment variable:** `CONDUCTOR_<ROLE>_MODEL` (`CONDUCTOR_PLAN_MODEL`, `CONDUCTOR_EXEC_MODEL`, `CONDUCTOR_REPAIR_MODEL`, `CONDUCTOR_CHECKPOINT_MODEL`, `CONDUCTOR_REVIEW_MODEL`)
+3. **Explicit family override + profile effort:** `--model-family` / `CONDUCTOR_MODEL_FAMILY` + `profile.models.efforts[role]` *(overrides `[models.roles]` across all roles)*
+4. **Profile per-role family + effort:** `profile.models.roles[role]` + `profile.models.efforts[role]`
+5. **Profile/built-in fallback family + effort:** `profile.models.family` (package fallback `gemini-helium`) + `profile.models.efforts[role]` (package fallback efforts: `plan=high`, `exec=high`, `repair=high`, `checkpoint=medium`, `review=xhigh`)
+
+### 5.2 Which Models & Effort Levels to Use When
+
+Antigravity draws from a **unified shared Gemini quota pool** weighted proportionally by API token cost (input / output+thinking per 1M tokens: **Helium** \$1.50/\$7.50, **Neon** \$3.00/\$15.00, **Carbon** \$4.00/\$20.00). Internal thinking tokens bill at the output rate, so matching model tier and effort to turn leverage maximizes accuracy per quota unit:
+
+| Scenario / Role | Recommended Model & Effort | Rationale & Trade-Offs |
+| --- | --- | --- |
+| **Tier 1 `plan` (standard tasks)** | `gemini-4-neon-high` | Highest-leverage turn: Tier 2 treats `phase-N-task-M-plan.md` as authoritative. Neon catches interface/edge-case issues early while staying concise. |
+| **Tier 1 `plan` (complex migrations / concurrency / architecture)** | `--plan-model gemini-4-neon-xhigh` | Extra reasoning budget for intricate cross-module invariants before implementation begins. |
+| **Tier 2 `exec` (Red / Green / Exempt)** | `gemini-helium-high` | Highest-volume role. Helium supersedes legacy Hydrogen (~2× faster, >40% fewer output tokens, 54% fewer repeat reads) at half Neon's cost, backed by local test loops and supervisor gates. |
+| **Bounded `repair` (`--auto-recover`)** | `gemini-4-neon-high` | Escalates *only* when Helium fails a post-turn supervisor gate—matching Antigravity Orchestrator's safety net without spending frontier quota on clean turns. |
+| **Gate 1 `checkpoint`** | `gemini-helium-medium` | Prompt is fully self-contained with pre-computed git ranges, commands, and verbatim commit/note formats. Never spend Neon/Carbon quota on mechanical checkpointing. |
+| **Gate 2 `review` (default phase audit)** | `gemini-4-carbon-medium` | Carbon's default tier delivers Carbon's stronger security/invariant bug-catching (~25–33% more quota than `Neon high`, ~\$0.80–\$1.15 equiv./phase) while staying safely within the `30m` timeout. |
+| **Gate 2 `review` (security / RLS / DB migrations / auth / concurrency)** | `--review-model gemini-4-carbon-high` | Maximum audit thoroughness (~2× `Neon high` cost, ~1.7× slower). Pair with `--timeout 45m` on large (>2,000-line) phases to avoid Iterative Review timeouts. |
+| **Gate 2 `review` (fast UI / tooling / tight quota)** | `--review-model gemini-4-neon-high` | Fastest frontier review at ~half the quota burn of `Carbon high`; avoids `Neon xhigh`, which often spends nearly as much thinking-token quota as `Carbon high`. |
+| **Free / Plus / Pro Trial / Quota-Conservation Mode** | `--model-family gemini-helium` | Forces every role onto Helium (`plan=high`, `exec=high`, `repair=high`, `checkpoint=medium`, `review=medium`/`xhigh`). Note: `gemini-4-carbon` does not support `xhigh`, so keep `review` at `high` or `medium` when overriding `--model-family gemini-4-carbon`. |
 
 ```bash
-# Example: Switch the entire runner to a different model family
-CONDUCTOR_MODEL_FAMILY=gemini-4-hydrogen npm run conductor:auto -- --dry-run
+# High-risk security / RLS / database phase review (maximum Carbon depth + extended timeout)
+npm run conductor:auto -- --review-model gemini-4-carbon-high --timeout 45m
 
-# Example: Override only execution via env var while keeping family defaults
-CONDUCTOR_EXEC_MODEL=gemini-4-hydrogen-medium npm run conductor:auto
+# Fast / quota-lean UI or tooling phase review
+npm run conductor:auto -- --review-model gemini-4-neon-high
+
+# Force all roles onto Helium (all-plan / maximum quota conservation)
+CONDUCTOR_MODEL_FAMILY=gemini-helium npm run conductor:auto -- --dry-run
 ```
-
-### 5.2 Pro Quota Pool Separation (`Hydrogen` Pool A vs. `Argon`/`Orchestrator` Pool B)
-All default roles (`plan`, `exec`, `checkpoint`, `review`) target **Google AI Pro Pool A (`gemini-4-hydrogen-*`)**, which refreshes quickly and sustains high-frequency multi-turn automation. Multi-day **Pool B (`gemini-4-argon-*` / `Orchestrator (Argon)`)** quota is intentionally left untouched for interactive developer sessions, complex architecture work, and review remediation. Disk-cached `phase-<N>-task-<M>-plan.md` blueprints preserve full implementation and verification context across Pool A `agy --print` turns so `generate-prompt.py` can deterministically harvest target files and test commands without interactive session memory.
 
 ---
 

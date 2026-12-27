@@ -24,6 +24,7 @@ from conductor_tools.process import (  # noqa: E402
     DEFAULT_CHECKPOINT_MODEL,
     DEFAULT_EXEC_MODEL,
     DEFAULT_PLAN_MODEL,
+    DEFAULT_REPAIR_MODEL,
     DEFAULT_REVIEW_MODEL,
     build_agy_command,
     run_agy_turn,
@@ -323,11 +324,12 @@ class TestConductorAutoLiveProfileSmoke(unittest.TestCase):
 
             res = _run_cli([str(tmp_track), "--phase", "1", "--dry-run"])
             self.assertEqual(res.returncode, 0, res.stderr)
-            self.assertIn("Family: gemini-4-hydrogen", res.stdout)
-            self.assertIn("plan=gemini-4-hydrogen-high", res.stdout)
-            self.assertIn("exec=gemini-4-hydrogen-high", res.stdout)
-            self.assertIn("checkpoint=gemini-4-hydrogen-medium", res.stdout)
-            self.assertIn("review=gemini-4-hydrogen-high", res.stdout)
+            self.assertIn("Family: gemini-helium", res.stdout)
+            self.assertIn("plan=gemini-4-neon-high", res.stdout)
+            self.assertIn("exec=gemini-helium-high", res.stdout)
+            self.assertIn("repair=gemini-4-neon-high", res.stdout)
+            self.assertIn("checkpoint=gemini-helium-medium", res.stdout)
+            self.assertIn("review=gemini-4-carbon-medium", res.stdout)
             self.assertIn("[DRY-RUN] Would dispatch Tier 1 planning", res.stdout)
             self.assertIn("[DRY-RUN] Would dispatch Tier 2 execution", res.stdout)
             self.assertIn("[DRY-RUN] Would dispatch Gate 1 checkpoint", res.stdout)
@@ -437,6 +439,7 @@ class TestAgyCliContract(unittest.TestCase):
         for token in (
             "--mode",
             "--model",
+            "--effort",
             "--dangerously-skip-permissions",
             "--output-format",
             "stream-json",
@@ -450,20 +453,23 @@ class TestAgyCliContract(unittest.TestCase):
     def test_build_agy_command_passes_real_agy_flag_parser(self) -> None:
         """Asserts agy flag.Parse accepts build_agy_command output and consumes the prompt under --print."""
         role_configs = [
-            ("plan", DEFAULT_PLAN_MODEL, "stream-json"),
-            ("auto", DEFAULT_EXEC_MODEL, "stream-json"),
-            ("auto", DEFAULT_CHECKPOINT_MODEL, "stream-json"),
-            ("auto", DEFAULT_REVIEW_MODEL, "stream-json"),
+            ("plan", DEFAULT_PLAN_MODEL, "stream-json", None),
+            ("auto", DEFAULT_EXEC_MODEL, "stream-json", None),
+            ("auto", DEFAULT_REPAIR_MODEL, "stream-json", None),
+            ("auto", DEFAULT_CHECKPOINT_MODEL, "stream-json", None),
+            ("auto", DEFAULT_REVIEW_MODEL, "stream-json", None),
+            ("auto", "gemini-4-carbon", "stream-json", "medium"),
         ]
         probe_flag = "--__contract_probe__"
 
-        for mode, model, output_format in role_configs:
+        for mode, model, output_format, effort in role_configs:
             cmd = build_agy_command(
                 mode=mode,
                 model=model,
                 prompt="contract check",
                 output_format=output_format,
                 print_timeout="900s",
+                effort=effort,
             )
             res = subprocess.run(
                 cmd + [probe_flag],

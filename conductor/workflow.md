@@ -173,7 +173,7 @@ Conductor tracks are automated by the portable zero-dependency `conductor-tools`
    - Backed by `scripts/agent/conductor-auto.py` delegating to `conductor_tools.auto_cli:main`.
    - Executes all pending tasks in the active phase sequentially via `agy --print` (`Tier 1 Plan -> Tier 2 Exec -> Post-Exec Supervisor Verification -> Gate 1 Unattended Checkpoint -> Gate 2 Unattended Review`), halting cleanly at phase boundaries or on invariant violations.
    - Supports `-C` / `--repo-root <dir>` for `.git`-boundary-guarded workspace selection and `--brain-dir <dir>` (`CONDUCTOR_BRAIN_DIR`) for Gate 2 transcript snapshotting.
-   - Uses composable `gemini-4-hydrogen` (Pool A) role defaults from `conductor/profile.toml` (`plan=high`, `exec=high`, `checkpoint=medium`, `review=high`), streams dual logs to `conductor/tracks/<track>/logs/`, and exits with code `2` (plus an `agy --conversation <id>` resume command) if Gate 2 detects `Critical` or `High` findings.
+   - Uses the heterogeneous Gemini model matrix from `conductor/profile.toml` (`plan=gemini-4-neon-high`, `exec=gemini-helium-high`, `repair=gemini-4-neon-high`, `checkpoint=gemini-helium-medium`, `review=gemini-4-carbon-medium`; package universal fallback `gemini-helium`), streams dual logs to `conductor/tracks/<track>/logs/`, and exits with code `2` (plus an `agy --conversation <id>` resume command) if Gate 2 detects `Critical` or `High` findings.
    - See [scripts/conductor-tools/README.md](../scripts/conductor-tools/README.md) and [docs/agents/conductor-auto.md](../docs/agents/conductor-auto.md) for full architecture, profile schema, CLI flags, exit codes, and model matrix overrides.
 
 ### Quality Gates

@@ -22,10 +22,17 @@ from conductor_tools.streaming import (
 
 # --- Constants ---
 
-DEFAULT_MODEL_FAMILY: str = "gemini-4-hydrogen"
-ROLE_EFFORT_MAP: dict[str, str] = {"plan": "high", "exec": "high", "checkpoint": "medium", "review": "high"}
+DEFAULT_MODEL_FAMILY: str = "gemini-helium"
+ROLE_EFFORT_MAP: dict[str, str] = {
+    "plan": "high",
+    "exec": "high",
+    "repair": "high",
+    "checkpoint": "medium",
+    "review": "xhigh",
+}
 DEFAULT_PLAN_MODEL: str = f"{DEFAULT_MODEL_FAMILY}-{ROLE_EFFORT_MAP['plan']}"
 DEFAULT_EXEC_MODEL: str = f"{DEFAULT_MODEL_FAMILY}-{ROLE_EFFORT_MAP['exec']}"
+DEFAULT_REPAIR_MODEL: str = f"{DEFAULT_MODEL_FAMILY}-{ROLE_EFFORT_MAP['repair']}"
 DEFAULT_CHECKPOINT_MODEL: str = f"{DEFAULT_MODEL_FAMILY}-{ROLE_EFFORT_MAP['checkpoint']}"
 DEFAULT_REVIEW_MODEL: str = f"{DEFAULT_MODEL_FAMILY}-{ROLE_EFFORT_MAP['review']}"
 _TIMEOUT_UNIT_MULTIPLIERS: dict[str, float] = {"s": 1.0, "m": 60.0, "h": 3600.0}
@@ -44,9 +51,13 @@ def _clean_str(value: Any) -> Optional[str]:
 def build_agy_command(
     mode: str, model: str, prompt: str = "", extra_flags: Optional[Sequence[str]] = None,
     output_format: Optional[str] = None, print_timeout: Optional[str] = None,
+    effort: Optional[str] = None,
 ) -> list[str]:
     """Assemble an `agy` CLI command with all flags ordered strictly before `--print`."""
     cmd = ["agy", "--mode", mode, "--model", model, "--dangerously-skip-permissions"]
+    clean_effort = _clean_str(effort)
+    if clean_effort:
+        cmd.extend(["--effort", clean_effort])
     if output_format:
         cmd.extend(["--output-format", output_format])
     if print_timeout:
@@ -94,12 +105,15 @@ def format_resume_command(conv_id: Optional[str], phase_num: int) -> str:
 def resolve_model_config(
     args: Optional[Any] = None, env: Optional[Mapping[str, str]] = None, profile: Optional[RepoProfile] = None,
 ) -> dict[str, str]:
-    """Resolve model assignments using 4-tier precedence (CLI role > env role > family+effort > profile)."""
+    """Resolve model assignments using 5-tier precedence (CLI role > env role > family override > profile roles > profile family)."""
     env_map = os.environ if env is None else env
     models_cfg = profile.models if profile is not None else None
-    family = (
+    family_override = (
         (_clean_str(getattr(args, "model_family", None)) if args is not None else None)
         or _clean_str(env_map.get("CONDUCTOR_MODEL_FAMILY"))
+    )
+    family = (
+        family_override
         or (_clean_str(models_cfg.family) if models_cfg is not None else None)
         or DEFAULT_MODEL_FAMILY
     )
@@ -109,7 +123,12 @@ def resolve_model_config(
         effort = (_clean_str(models_cfg.efforts.get(role)) if models_cfg is not None else None) or default_effort
         cli_val = _clean_str(getattr(args, f"{role}_model", None)) if args is not None else None
         env_val = _clean_str(env_map.get(f"CONDUCTOR_{role.upper()}_MODEL"))
-        resolved[role] = cli_val or env_val or f"{family}-{effort}"
+        role_family = (
+            family_override
+            or (_clean_str(models_cfg.roles.get(role)) if models_cfg is not None else None)
+            or family
+        )
+        resolved[role] = cli_val or env_val or f"{role_family}-{effort}"
     return resolved
 
 
@@ -298,6 +317,7 @@ def run_agy_turn(
     prompt: str, mode: str = "plan", model: str = DEFAULT_PLAN_MODEL, timeout: float = 900.0,
     cwd: Optional[Union[Path, str]] = None, log_file: Optional[Union[Path, str]] = None,
     output_format: Optional[str] = None, stream_config: Optional[TurnStreamConfig] = None,
+    effort: Optional[str] = None,
 ) -> tuple[int, str, str]:
     """Execute a headless `agy` turn in streaming or buffered mode and return `(rc, stdout, stderr)`."""
     resolved_cfg = stream_config or TurnStreamConfig()
@@ -308,6 +328,7 @@ def run_agy_turn(
     cmd = build_agy_command(
         mode=mode, model=model, prompt=prompt,
         output_format=effective_output_format, print_timeout=print_timeout_arg,
+        effort=effort,
     )
     work_dir = Path(cwd) if cwd is not None else Path.cwd()
     effective_log_file: Optional[Path] = (
@@ -362,7 +383,7 @@ def run_agy_turn(
 
 __all__ = [
     "DEFAULT_CHECKPOINT_MODEL", "DEFAULT_EXEC_MODEL", "DEFAULT_HEARTBEAT_INTERVAL",
-    "DEFAULT_MODEL_FAMILY", "DEFAULT_PLAN_MODEL", "DEFAULT_REVIEW_MODEL",
+    "DEFAULT_MODEL_FAMILY", "DEFAULT_PLAN_MODEL", "DEFAULT_REPAIR_MODEL", "DEFAULT_REVIEW_MODEL",
     "DualLogger", "ProcessExecutionError", "ROLE_EFFORT_MAP", "TurnStreamConfig",
     "_TurnOutputSink", "_drain_stdout_readline", "_drain_stdout_select",
     "_enforce_deadline", "_has_real_fd", "_stream_agy_process",

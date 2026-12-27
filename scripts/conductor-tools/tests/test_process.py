@@ -25,6 +25,7 @@ from conductor_tools.process import (
     DEFAULT_EXEC_MODEL,
     DEFAULT_MODEL_FAMILY,
     DEFAULT_PLAN_MODEL,
+    DEFAULT_REPAIR_MODEL,
     DEFAULT_REVIEW_MODEL,
     ROLE_EFFORT_MAP,
     _drain_stdout_readline,
@@ -54,20 +55,22 @@ class TestProcessModuleContract(unittest.TestCase):
         self.assertIs(process._TurnOutputSink, streaming._TurnOutputSink)
 
     def test_default_model_matrix_constants(self) -> None:
-        self.assertEqual(DEFAULT_MODEL_FAMILY, "gemini-4-hydrogen")
+        self.assertEqual(DEFAULT_MODEL_FAMILY, "gemini-helium")
         self.assertEqual(
             ROLE_EFFORT_MAP,
             {
                 "plan": "high",
                 "exec": "high",
+                "repair": "high",
                 "checkpoint": "medium",
-                "review": "high",
+                "review": "xhigh",
             },
         )
-        self.assertEqual(DEFAULT_PLAN_MODEL, "gemini-4-hydrogen-high")
-        self.assertEqual(DEFAULT_EXEC_MODEL, "gemini-4-hydrogen-high")
-        self.assertEqual(DEFAULT_CHECKPOINT_MODEL, "gemini-4-hydrogen-medium")
-        self.assertEqual(DEFAULT_REVIEW_MODEL, "gemini-4-hydrogen-high")
+        self.assertEqual(DEFAULT_PLAN_MODEL, "gemini-helium-high")
+        self.assertEqual(DEFAULT_EXEC_MODEL, "gemini-helium-high")
+        self.assertEqual(DEFAULT_REPAIR_MODEL, "gemini-helium-high")
+        self.assertEqual(DEFAULT_CHECKPOINT_MODEL, "gemini-helium-medium")
+        self.assertEqual(DEFAULT_REVIEW_MODEL, "gemini-helium-xhigh")
 
 
 class TestBuildAgyCommand(unittest.TestCase):
@@ -159,6 +162,28 @@ class TestBuildAgyCommand(unittest.TestCase):
         self.assertLess(verbose_idx, print_idx)
         self.assertLess(fmt_idx, print_idx)
         self.assertLess(timeout_idx, print_idx)
+
+    def test_effort_placement_and_omission(self) -> None:
+        cmd_with = build_agy_command(
+            mode="plan",
+            model="gemini-4-neon",
+            prompt="plan with effort",
+            effort="high",
+        )
+        print_idx = cmd_with.index("--print")
+        effort_idx = cmd_with.index("--effort")
+        self.assertLess(effort_idx, print_idx)
+        self.assertEqual(cmd_with[effort_idx : effort_idx + 2], ["--effort", "high"])
+
+        for omitted in (None, "", "   "):
+            with self.subTest(effort=omitted):
+                cmd_without = build_agy_command(
+                    mode="plan",
+                    model=DEFAULT_PLAN_MODEL,
+                    prompt="plan without effort",
+                    effort=omitted,
+                )
+                self.assertNotIn("--effort", cmd_without)
 
 
 class TestParseTimeoutAndResumeCommand(unittest.TestCase):
@@ -1035,29 +1060,36 @@ class TestStreamAgyProcessAndRunAgyTurn(unittest.TestCase):
 
 
 class TestResolveModelConfig(unittest.TestCase):
-    """Verify 4-tier model configuration precedence (`CLI role > env role > family + efforts > RepoProfile`)."""
+    """Verify 5-tier model configuration precedence (`CLI role > env role > family override > profile roles > profile family`)."""
 
-    def test_tier4_builtin_fallback(self) -> None:
+    def test_tier5_builtin_fallback(self) -> None:
         cfg = resolve_model_config(args=None, env={}, profile=None)
         self.assertEqual(
             cfg,
             {
-                "family": "gemini-4-hydrogen",
-                "plan": "gemini-4-hydrogen-high",
-                "exec": "gemini-4-hydrogen-high",
-                "checkpoint": "gemini-4-hydrogen-medium",
-                "review": "gemini-4-hydrogen-high",
+                "family": "gemini-helium",
+                "plan": "gemini-helium-high",
+                "exec": "gemini-helium-high",
+                "repair": "gemini-helium-high",
+                "checkpoint": "gemini-helium-medium",
+                "review": "gemini-helium-xhigh",
             },
         )
 
-    def test_tier4_repo_profile_full_and_partial_efforts(self) -> None:
+    def test_tier4_and_tier5_repo_profile_heterogeneous_roles_and_efforts(self) -> None:
         custom_profile = RepoProfile(
             models=ModelsProfile(
-                family="acme-pro",
+                family="gemini-helium",
+                roles={
+                    "plan": "gemini-4-neon",
+                    "repair": "gemini-4-neon",
+                    "review": "gemini-4-carbon",
+                },
                 efforts={
-                    "plan": "xhigh",
+                    "plan": "high",
                     "exec": "high",
-                    "checkpoint": "low",
+                    "repair": "high",
+                    "checkpoint": "medium",
                     "review": "medium",
                 },
             )
@@ -1066,11 +1098,12 @@ class TestResolveModelConfig(unittest.TestCase):
         self.assertEqual(
             cfg,
             {
-                "family": "acme-pro",
-                "plan": "acme-pro-xhigh",
-                "exec": "acme-pro-high",
-                "checkpoint": "acme-pro-low",
-                "review": "acme-pro-medium",
+                "family": "gemini-helium",
+                "plan": "gemini-4-neon-high",
+                "exec": "gemini-helium-high",
+                "repair": "gemini-4-neon-high",
+                "checkpoint": "gemini-helium-medium",
+                "review": "gemini-4-carbon-medium",
             },
         )
 
@@ -1087,18 +1120,25 @@ class TestResolveModelConfig(unittest.TestCase):
                 "family": "acme-lite",
                 "plan": "acme-lite-high",
                 "exec": "acme-lite-high",
+                "repair": "acme-lite-high",
                 "checkpoint": "acme-lite-low",
-                "review": "acme-lite-high",
+                "review": "acme-lite-xhigh",
             },
         )
 
-    def test_tier3_env_family_and_cli_family_precedence(self) -> None:
+    def test_tier3_env_family_and_cli_family_override_profile_roles(self) -> None:
         profile = RepoProfile(
             models=ModelsProfile(
                 family="acme-pro",
+                roles={
+                    "plan": "gemini-4-neon",
+                    "repair": "gemini-4-neon",
+                    "review": "gemini-4-carbon",
+                },
                 efforts={
                     "plan": "xhigh",
                     "exec": "high",
+                    "repair": "high",
                     "checkpoint": "low",
                     "review": "medium",
                 },
@@ -1115,6 +1155,7 @@ class TestResolveModelConfig(unittest.TestCase):
                 "family": "env-family",
                 "plan": "env-family-xhigh",
                 "exec": "env-family-high",
+                "repair": "env-family-high",
                 "checkpoint": "env-family-low",
                 "review": "env-family-medium",
             },
@@ -1131,6 +1172,7 @@ class TestResolveModelConfig(unittest.TestCase):
                 "family": "gemini-4.5-pro",
                 "plan": "gemini-4.5-pro-xhigh",
                 "exec": "gemini-4.5-pro-high",
+                "repair": "gemini-4.5-pro-high",
                 "checkpoint": "gemini-4.5-pro-low",
                 "review": "gemini-4.5-pro-medium",
             },
@@ -1140,6 +1182,7 @@ class TestResolveModelConfig(unittest.TestCase):
         env = {
             "CONDUCTOR_MODEL_FAMILY": "family-env",
             "CONDUCTOR_EXEC_MODEL": "custom-exec",
+            "CONDUCTOR_REPAIR_MODEL": "custom-repair",
             "CONDUCTOR_CHECKPOINT_MODEL": "custom-cp",
         }
         tier2_cfg = resolve_model_config(args=None, env=env, profile=None)
@@ -1149,8 +1192,9 @@ class TestResolveModelConfig(unittest.TestCase):
                 "family": "family-env",
                 "plan": "family-env-high",
                 "exec": "custom-exec",
+                "repair": "custom-repair",
                 "checkpoint": "custom-cp",
-                "review": "family-env-high",
+                "review": "family-env-xhigh",
             },
         )
 
@@ -1158,6 +1202,7 @@ class TestResolveModelConfig(unittest.TestCase):
             model_family="family-cli",
             plan_model="cli-plan",
             exec_model="cli-exec",
+            repair_model="cli-repair",
             checkpoint_model="cli-cp",
             review_model="cli-review",
         )
@@ -1168,6 +1213,7 @@ class TestResolveModelConfig(unittest.TestCase):
                 "family": "family-cli",
                 "plan": "cli-plan",
                 "exec": "cli-exec",
+                "repair": "cli-repair",
                 "checkpoint": "cli-cp",
                 "review": "cli-review",
             },
@@ -1179,6 +1225,7 @@ class TestResolveModelConfig(unittest.TestCase):
             model_family="   ",
             plan_model="",
             exec_model="  ",
+            repair_model=" ",
             checkpoint_model=None,
             review_model="cli-review",
         )
@@ -1186,6 +1233,7 @@ class TestResolveModelConfig(unittest.TestCase):
             "CONDUCTOR_MODEL_FAMILY": "  ",
             "CONDUCTOR_PLAN_MODEL": "",
             "CONDUCTOR_EXEC_MODEL": "   ",
+            "CONDUCTOR_REPAIR_MODEL": "",
         }
         cfg = resolve_model_config(args=args, env=env, profile=profile)
         self.assertEqual(
@@ -1194,6 +1242,7 @@ class TestResolveModelConfig(unittest.TestCase):
                 "family": "profile-fam",
                 "plan": "profile-fam-high",
                 "exec": "profile-fam-high",
+                "repair": "profile-fam-high",
                 "checkpoint": "profile-fam-medium",
                 "review": "cli-review",
             },
@@ -1203,7 +1252,9 @@ class TestResolveModelConfig(unittest.TestCase):
             os_env_cfg = resolve_model_config(args=None, env=None, profile=None)
         self.assertEqual(os_env_cfg["family"], "env-family")
         self.assertEqual(os_env_cfg["plan"], "env-family-high")
+        self.assertEqual(os_env_cfg["repair"], "env-family-high")
         self.assertEqual(os_env_cfg["checkpoint"], "env-family-medium")
+        self.assertEqual(os_env_cfg["review"], "env-family-xhigh")
 
 
 if __name__ == "__main__":

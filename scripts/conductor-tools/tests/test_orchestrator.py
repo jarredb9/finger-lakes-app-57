@@ -157,6 +157,7 @@ class TestOrchestratorModuleContract(unittest.TestCase):
     def test_shared_process_templates_supervisor_streaming_parser_helpers(self) -> None:
         self.assertIs(orchestrator.DEFAULT_PLAN_MODEL, process.DEFAULT_PLAN_MODEL)
         self.assertIs(orchestrator.DEFAULT_EXEC_MODEL, process.DEFAULT_EXEC_MODEL)
+        self.assertIs(orchestrator.DEFAULT_REPAIR_MODEL, process.DEFAULT_REPAIR_MODEL)
         self.assertIs(orchestrator.DEFAULT_CHECKPOINT_MODEL, process.DEFAULT_CHECKPOINT_MODEL)
         self.assertIs(orchestrator.DEFAULT_REVIEW_MODEL, process.DEFAULT_REVIEW_MODEL)
         self.assertIs(orchestrator.run_agy_turn, process.run_agy_turn)
@@ -1036,6 +1037,59 @@ class TestTier2ExecutionDispatch(unittest.TestCase):
             self.assertIn("dispatching 1 bounded verification repair turn", err_buf.getvalue())
             self.assertTrue(runner_log.is_file())
             self.assertIn("Red syntax error", runner_log.read_text(encoding="utf-8"))
+
+    def test_bounded_verification_repair_uses_explicit_repair_model_when_provided(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _create_synthetic_track(root, "demo", plan_md=self._COMPLETED_PLAN_MD)
+            prof = RepoProfile()
+
+            with (
+                contextlib.redirect_stderr(io.StringIO()),
+                patch.object(orchestrator, "verify_git_commit", return_value="base001"),
+                patch.object(orchestrator, "generate_turn_prompt", return_value="PROMPT"),
+                patch.object(orchestrator, "run_agy_turn", return_value=(0, "ok", "")),
+                patch.object(
+                    orchestrator, "check_working_tree_cleanliness", return_value=(True, ())
+                ),
+                patch.object(
+                    orchestrator,
+                    "verify_task_execution",
+                    side_effect=[SupervisorInvariantError("Type check failed"), True],
+                ),
+                patch.object(
+                    orchestrator, "audit_git_commit_and_notes", return_value=True
+                ),
+                patch.object(
+                    orchestrator,
+                    "dispatch_verification_repair_turn",
+                    return_value=True,
+                ) as mock_repair,
+            ):
+                res = orchestrator.dispatch_tier2_execution(
+                    "demo",
+                    1,
+                    1,
+                    exec_model="gemini-helium-high",
+                    repair_model="gemini-4-neon-high",
+                    auto_recover=True,
+                    timeout=222.0,
+                    cwd=root,
+                    profile=prof,
+                )
+
+            self.assertTrue(res)
+            mock_repair.assert_called_once_with(
+                "demo",
+                1,
+                1,
+                error_message="Type check failed",
+                exec_model="gemini-4-neon-high",
+                timeout=222.0,
+                cwd=root,
+                stream_config=None,
+                profile=prof,
+            )
 
     def test_post_repair_dirty_tree_raises_and_reverts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

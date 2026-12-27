@@ -132,10 +132,17 @@ class TestRepoProfileDefaults(unittest.TestCase):
             self.assertIn(kw, profile.supervisor.full_suite_keywords)
         re.compile(profile.supervisor.review_severity_pattern)
 
-        self.assertEqual(profile.models.family, "gemini-4-hydrogen")
+        self.assertEqual(profile.models.family, "gemini-helium")
+        self.assertEqual(profile.models.roles, {})
         self.assertEqual(
             profile.models.efforts,
-            {"plan": "high", "exec": "high", "checkpoint": "medium", "review": "high"},
+            {
+                "plan": "high",
+                "exec": "high",
+                "repair": "high",
+                "checkpoint": "medium",
+                "review": "xhigh",
+            },
         )
         self.assertEqual(profile.models.default_brain_dir, "~/.gemini/antigravity-cli/brain")
 
@@ -222,11 +229,17 @@ mutating_git_prefixes = ["git commit"]
 family = "gemini-5-pro"
 default_brain_dir = "/tmp/brain"
 
+[models.roles]
+plan = "gemini-4-neon"
+repair = "gemini-4-neon"
+review = "gemini-4-carbon"
+
 [models.efforts]
 plan = "medium"
 exec = "high"
+repair = "high"
 checkpoint = "low"
-review = "high"
+review = "medium"
 """
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -303,8 +316,22 @@ review = "high"
             self.assertEqual(profile.models.family, "gemini-5-pro")
             self.assertEqual(profile.models.default_brain_dir, "/tmp/brain")
             self.assertEqual(
+                profile.models.roles,
+                {
+                    "plan": "gemini-4-neon",
+                    "repair": "gemini-4-neon",
+                    "review": "gemini-4-carbon",
+                },
+            )
+            self.assertEqual(
                 profile.models.efforts,
-                {"plan": "medium", "exec": "high", "checkpoint": "low", "review": "high"},
+                {
+                    "plan": "medium",
+                    "exec": "high",
+                    "repair": "high",
+                    "checkpoint": "low",
+                    "review": "medium",
+                },
             )
 
     def test_explicit_missing_profile_path_raises_conductor_error(self) -> None:
@@ -317,22 +344,40 @@ review = "high"
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
 
-            # 1. Scalar/table override preserves omitted fields and efforts map
+            # 1. Scalar/table override preserves omitted fields, roles map, and efforts map
             self._write_profile(root, '[models]\nfamily = "gemini-5-pro"\n')
             p1 = load_repo_profile(repo_root=root)
             self.assertEqual(p1.models.family, "gemini-5-pro")
+            self.assertEqual(p1.models.roles, {})
             self.assertEqual(
                 p1.models.efforts,
-                {"plan": "high", "exec": "high", "checkpoint": "medium", "review": "high"},
+                {
+                    "plan": "high",
+                    "exec": "high",
+                    "repair": "high",
+                    "checkpoint": "medium",
+                    "review": "xhigh",
+                },
             )
 
-            # 2. Partial efforts table merges per role key while keeping family default
-            self._write_profile(root, '[models.efforts]\nplan = "medium"\n')
+            # 2. Partial efforts and roles tables merge per role key while keeping family default
+            self._write_profile(
+                root,
+                '[models.roles]\nreview = "gemini-4-carbon"\n'
+                '[models.efforts]\nplan = "medium"\nreview = "medium"\n',
+            )
             p2 = load_repo_profile(repo_root=root)
-            self.assertEqual(p2.models.family, "gemini-4-hydrogen")
+            self.assertEqual(p2.models.family, "gemini-helium")
+            self.assertEqual(p2.models.roles, {"review": "gemini-4-carbon"})
             self.assertEqual(
                 p2.models.efforts,
-                {"plan": "medium", "exec": "high", "checkpoint": "medium", "review": "high"},
+                {
+                    "plan": "medium",
+                    "exec": "high",
+                    "repair": "high",
+                    "checkpoint": "medium",
+                    "review": "medium",
+                },
             )
 
             # 3. List replacement (no silent append) while omitted keys keep defaults
@@ -371,6 +416,8 @@ review = "high"
             ("unknown_supervisor_key", '[supervisor]\nbogus = "x"\n'),
             ("unknown_safety_key", '[safety]\nbogus = []\n'),
             ("unknown_models_key", '[models]\nbogus = "x"\n'),
+            ("unknown_models_role", '[models.roles]\nplann = "gemini-4-neon"\n'),
+            ("empty_models_role", '[models.roles]\nplan = "   "\n'),
             ("unknown_models_effort_role", '[models.efforts]\nplann = "high"\n'),
             ("bool_for_float", "[supervisor]\ndefault_timeout_seconds = true\n"),
             ("bool_for_int", "[domains.ui]\npriority = true\n"),

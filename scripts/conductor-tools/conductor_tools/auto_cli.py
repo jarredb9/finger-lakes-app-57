@@ -42,6 +42,7 @@ from conductor_tools.process import (
     DEFAULT_EXEC_MODEL,
     DEFAULT_MODEL_FAMILY,
     DEFAULT_PLAN_MODEL,
+    DEFAULT_REPAIR_MODEL,
     DEFAULT_REVIEW_MODEL,
     format_resume_command,
     parse_timeout,
@@ -69,6 +70,7 @@ __all__ = [
     "DEFAULT_EXEC_MODEL",
     "DEFAULT_MODEL_FAMILY",
     "DEFAULT_PLAN_MODEL",
+    "DEFAULT_REPAIR_MODEL",
     "DEFAULT_REVIEW_MODEL",
     "DualLogger",
     "GitTreeDirtyError",
@@ -206,6 +208,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=str,
         default=None,
         help="Override model for Tier 2 execution turns",
+    )
+    arg_parser.add_argument(
+        "--repair-model",
+        type=str,
+        default=None,
+        help="Override model for bounded Tier 2 verification repair turns",
     )
     arg_parser.add_argument(
         "--checkpoint-model",
@@ -487,7 +495,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         f"Conductor Auto: {track_name} (Phase {active_phase.phase_num})",
         (
             f"Family: {models['family']} | plan={models['plan']} | exec={models['exec']} "
-            f"| checkpoint={models['checkpoint']} | review={models['review']}"
+            f"| repair={models['repair']} | checkpoint={models['checkpoint']} | review={models['review']}"
         ),
     )
 
@@ -588,6 +596,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 phase_num=active_phase.phase_num,
                 task_num=task.task_num,
                 exec_model=models["exec"],
+                repair_model=models["repair"],
                 auto_recover=args.auto_recover,
                 timeout=timeout_sec,
                 cwd=repo_root,

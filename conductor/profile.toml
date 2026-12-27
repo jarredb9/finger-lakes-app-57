@@ -185,11 +185,19 @@ mutating_cmd_patterns = ['\b(db:reset|db:seed|db:gen-types|db:populate|db:start|
 mutating_git_prefixes = ["git add", "git commit", "git notes", "git push", "git checkout", "git reset", "rm "]
 
 [models]
-family = "gemini-4-hydrogen"
+family = "gemini-helium"
 default_brain_dir = "~/.gemini/antigravity-cli/brain"
+
+[models.roles]
+plan = "gemini-4-neon"
+exec = "gemini-helium"
+repair = "gemini-4-neon"
+checkpoint = "gemini-helium"
+review = "gemini-4-carbon"
 
 [models.efforts]
 plan = "high"
 exec = "high"
+repair = "high"
 checkpoint = "medium"
-review = "high"
+review = "medium"

@@ -38,6 +38,7 @@ _CLEAN_ENV_OVERRIDES = {
     "CONDUCTOR_MODEL_FAMILY": "",
     "CONDUCTOR_PLAN_MODEL": "",
     "CONDUCTOR_EXEC_MODEL": "",
+    "CONDUCTOR_REPAIR_MODEL": "",
     "CONDUCTOR_CHECKPOINT_MODEL": "",
     "CONDUCTOR_REVIEW_MODEL": "",
     "CONDUCTOR_BRAIN_DIR": "",
@@ -192,6 +193,7 @@ class TestAutoCliParserAndFlags(unittest.TestCase):
             "model_family",
             "plan_model",
             "exec_model",
+            "repair_model",
             "checkpoint_model",
             "review_model",
         ):
@@ -232,6 +234,8 @@ class TestAutoCliParserAndFlags(unittest.TestCase):
                 "pm",
                 "--exec-model",
                 "em",
+                "--repair-model",
+                "rpm",
                 "--checkpoint-model",
                 "cm",
                 "--review-model",
@@ -255,6 +259,7 @@ class TestAutoCliParserAndFlags(unittest.TestCase):
         self.assertEqual(args.model_family, "custom-fam")
         self.assertEqual(args.plan_model, "pm")
         self.assertEqual(args.exec_model, "em")
+        self.assertEqual(args.repair_model, "rpm")
         self.assertEqual(args.checkpoint_model, "cm")
         self.assertEqual(args.review_model, "rm")
         self.assertTrue(args.no_review)
@@ -306,7 +311,9 @@ class TestRepoRootProfileAndStartupValidation(unittest.TestCase):
                         rc, stdout, stderr = _run_main([flag, str(root), "--dry-run"])
                         self.assertEqual(rc, 0, msg=stderr)
                         self.assertIn("alpha-track_20261117", stdout)
-                        self.assertIn("gemini-4-hydrogen", stdout)
+                        self.assertIn("gemini-helium", stdout)
+                        self.assertIn("repair=gemini-helium-high", stdout)
+                        self.assertIn("review=gemini-helium-xhigh", stdout)
                         self.assertIn("[DRY-RUN] Would dispatch Tier 1 planning", stdout)
                         self.assertIn("[DRY-RUN] Would dispatch Tier 2 execution", stdout)
                         self.assertIn("[DRY-RUN] Would dispatch Gate 1 checkpoint", stdout)
@@ -704,6 +711,8 @@ class TestTimingBrainDirAndModelPropagation(unittest.TestCase):
                         "pm",
                         "--exec-model",
                         "em",
+                        "--repair-model",
+                        "rpm",
                         "--checkpoint-model",
                         "cm",
                         "--review-model",
@@ -726,6 +735,7 @@ class TestTimingBrainDirAndModelPropagation(unittest.TestCase):
 
             self.assertEqual(mock_t1.call_args.kwargs["plan_model"], "pm")
             self.assertEqual(mock_t2.call_args.kwargs["exec_model"], "em")
+            self.assertEqual(mock_t2.call_args.kwargs["repair_model"], "rpm")
             self.assertEqual(mock_g1.call_args.kwargs["checkpoint_model"], "cm")
             self.assertEqual(mock_g2.call_args.kwargs["review_model"], "rm")
             self.assertEqual(mock_g2.call_args.kwargs["brain_dir"], Path("/tmp/custom-brain"))
@@ -744,9 +754,13 @@ class TestTimingBrainDirAndModelPropagation(unittest.TestCase):
             "[models]\n"
             'family = "profile-fam"\n'
             'default_brain_dir = "/tmp/profile-brain"\n\n'
+            "[models.roles]\n"
+            'repair = "repair-fam"\n'
+            'review = "review-fam"\n\n'
             "[models.efforts]\n"
             'plan = "xhigh"\n'
             'exec = "high"\n'
+            'repair = "high"\n'
             'checkpoint = "low"\n'
             'review = "medium"\n'
         )
@@ -773,8 +787,9 @@ class TestTimingBrainDirAndModelPropagation(unittest.TestCase):
             self.assertEqual(mock_t1.call_args.kwargs["stream_config"].heartbeat_interval, 12.0)
             self.assertEqual(mock_t1.call_args.kwargs["plan_model"], "profile-fam-xhigh")
             self.assertEqual(mock_t2.call_args.kwargs["exec_model"], "profile-fam-high")
+            self.assertEqual(mock_t2.call_args.kwargs["repair_model"], "repair-fam-high")
             self.assertEqual(mock_g1.call_args.kwargs["checkpoint_model"], "profile-fam-low")
-            self.assertEqual(mock_g2.call_args.kwargs["review_model"], "profile-fam-medium")
+            self.assertEqual(mock_g2.call_args.kwargs["review_model"], "review-fam-medium")
             self.assertEqual(mock_g2.call_args.kwargs["brain_dir"], Path("/tmp/profile-brain"))
 
             # Run 2: Env overrides profile.toml

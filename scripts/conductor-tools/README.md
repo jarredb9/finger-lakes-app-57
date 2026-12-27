@@ -161,9 +161,10 @@ conductor-auto [options] [track]
 | `--dry-run` | Preview planned dispatches without running turns or writing logs |
 | `--timeout <duration>` | Per-turn timeout (e.g., `20m`, `120s`, `900`; default from `profile.supervisor.default_timeout_seconds`) |
 | `--heartbeat <duration>` | Heartbeat interval (e.g., `15s`, `0` to disable; default from `profile.supervisor.default_heartbeat_interval`) |
-| `--model-family <prefix>` | Override model family prefix for all roles |
+| `--model-family <prefix>` | Override model family prefix for all roles (also overrides `[models.roles]`) |
 | `--plan-model <model>` | Override Tier 1 planning model |
 | `--exec-model <model>` | Override Tier 2 execution model |
+| `--repair-model <model>` | Override bounded Tier 2 verification repair model |
 | `--checkpoint-model <model>` | Override Gate 1 checkpoint model |
 | `--review-model <model>` | Override Gate 2 review model |
 | `--no-review` | Skip Gate 2 phase review after Gate 1 checkpoint |
@@ -174,12 +175,27 @@ conductor-auto [options] [track]
 
 #### Model Resolution Precedence (`resolve_model_config`)
 
-Each role (`plan`, `exec`, `checkpoint`, `review`) resolves its model using 4-tier precedence:
+Each role (`plan`, `exec`, `repair`, `checkpoint`, `review`) resolves its model using 5-tier precedence:
 
 1. `--<role>-model` CLI flag
 2. `CONDUCTOR_<ROLE>_MODEL` environment variable
-3. `--model-family` / `CONDUCTOR_MODEL_FAMILY` + `profile.models.efforts[role]`
-4. `profile.models.family` + `profile.models.efforts[role]` (built-in fallback family: `"gemini-4-hydrogen"`, efforts: `plan="high"`, `exec="high"`, `checkpoint="medium"`, `review="high"`)
+3. `--model-family` / `CONDUCTOR_MODEL_FAMILY` + `profile.models.efforts[role]` (overrides `[models.roles]`)
+4. `profile.models.roles[role]` + `profile.models.efforts[role]`
+5. `profile.models.family` + `profile.models.efforts[role]` (built-in universal fallback family: `"gemini-helium"`, efforts: `plan="high"`, `exec="high"`, `repair="high"`, `checkpoint="medium"`, `review="xhigh"`)
+
+#### Model & Effort Selection Guide (Which Models to Use When)
+
+`conductor-tools` defaults to **`gemini-helium`** across all roles so the package works out-of-the-box on every Antigravity plan tier (including Free, Google AI Plus, Pro trials, and Workspace Starter Quota). On paid plans (**Google AI Pro / Ultra**, **Team Standard / Premium**, **PAYG**, **Gemini Enterprise**), configure heterogeneous per-role families under `[models.roles]` in `conductor/profile.toml` to maximize accuracy per unit of unified Gemini quota:
+
+| Role | Universal Default (All Plans) | Recommended Paid Heterogeneous Matrix | When to Override |
+| --- | --- | --- | --- |
+| `plan` *(Tier 1)* | `gemini-helium-high` | `gemini-4-neon-high` | Bump to `gemini-4-neon-xhigh` (`--plan-model`) for complex schema migrations, concurrency, or multi-module architecture. |
+| `exec` *(Tier 2)* | `gemini-helium-high` | `gemini-helium-high` | Highest-volume role; Helium is ~2× faster than legacy Hydrogen with >40% fewer output tokens at half Neon's rate. |
+| `repair` *(`--auto-recover`)* | `gemini-helium-high` | `gemini-4-neon-high` | Only runs when `exec` fails a supervisor gate; escalating to Neon avoids paying frontier cost on clean turns. |
+| `checkpoint` *(Gate 1)* | `gemini-helium-medium` | `gemini-helium-medium` | Self-contained mechanical checklist; never spend Neon/Carbon quota here. |
+| `review` *(Gate 2)* | `gemini-helium-xhigh` | `gemini-4-carbon-medium` | Carbon `medium` gives Carbon's stronger security/invariant auditing at only ~25–33% above Neon `high` while staying safely under `30m` timeouts. Override to `gemini-4-carbon-high` (with `--timeout 45m` for >2,000-line diffs) on security/RLS/DB/auth phases, or `gemini-4-neon-high` on fast UI/tooling phases. |
+
+> **Legacy note:** `gemini-4-hydrogen` is superseded by `gemini-helium` at the same price tier and should not be used for new configurations. Note that `gemini-4-carbon` supports `low`, `medium`, and `high` (no `xhigh`).
 
 **Examples:**
 
@@ -199,7 +215,7 @@ Repository-specific rules live in `conductor/profile.toml` under the discovered 
 ### Merge Semantics
 
 - **Replace-on-key:** Scalar and table fields override defaults. Lists and collection sections (`[[suites]]`, `[domains.*]`, `[exempt.*]`, `[paths].*`, `[safety].*`, `[supervisor].*`) **replace** the built-in default when declared.
-- **Per-role dict merge exception:** `[models.efforts]` merges per role key onto the built-in effort defaults.
+- **Per-role dict merge exception:** `[models.roles]` and `[models.efforts]` merge per role key (`plan`, `exec`, `repair`, `checkpoint`, `review`) onto built-in defaults.
 
 ### Strict Validation
 
@@ -311,8 +327,9 @@ Category keys are normalized to lowercase; duplicates after normalization raise 
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `family` | `str` | `"gemini-4-hydrogen"` | Non-empty |
-| `efforts` | `dict[str, str]` | `{ plan = "high", exec = "high", checkpoint = "medium", review = "high" }` | Merged per role key |
+| `family` | `str` | `"gemini-helium"` | Non-empty fallback family for roles not listed in `[models.roles]` |
+| `roles` | `dict[str, str]` | `{}` | Optional per-role family overrides (`plan`, `exec`, `repair`, `checkpoint`, `review`) |
+| `efforts` | `dict[str, str]` | `{ plan = "high", exec = "high", repair = "high", checkpoint = "medium", review = "xhigh" }` | Merged per role key |
 | `default_brain_dir` | `str` | `"~/.gemini/antigravity-cli/brain"` | Non-empty |
 
 ### Minimal Starter `conductor/profile.toml`
@@ -395,7 +412,7 @@ When `SupervisorInvariantError` occurs, `--auto-recover` dispatches at most one 
 | `conductor_tools/strategy.py` | Task classification, single-pass `VerificationStrategy` inference, checkpoint context |
 | `conductor_tools/templates.py` | Pure-Python prompt builders and in-process `generate_turn_prompt()` helper |
 | `conductor_tools/streaming.py` | `DualLogger`, NDJSON event tracking, and brain directory snapshotting |
-| `conductor_tools/process.py` | `agy` subprocess runner, timeout/process-group control, 4-tier `resolve_model_config` |
+| `conductor_tools/process.py` | `agy` subprocess runner, `--effort` support, timeout/process-group control, 5-tier `resolve_model_config` |
 | `conductor_tools/supervisor.py` | Post-turn verification gates, Red/Green/Exempt checks, rollback helper |
 | `conductor_tools/orchestrator.py` | Turn dispatch lifecycle (Tier 1, Tier 2, repair/recovery, Gate 1, Gate 2) |
 | `conductor_tools/prompt_cli.py` | `conductor-prompt` argument parsing and routing |

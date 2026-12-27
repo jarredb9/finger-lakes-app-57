@@ -32,6 +32,7 @@ from conductor_tools.process import (
     DEFAULT_CHECKPOINT_MODEL,
     DEFAULT_EXEC_MODEL,
     DEFAULT_PLAN_MODEL,
+    DEFAULT_REPAIR_MODEL,
     DEFAULT_REVIEW_MODEL,
     run_agy_turn,
 )
@@ -63,6 +64,7 @@ __all__ = [
     "DEFAULT_CHECKPOINT_MODEL",
     "DEFAULT_EXEC_MODEL",
     "DEFAULT_PLAN_MODEL",
+    "DEFAULT_REPAIR_MODEL",
     "DEFAULT_REVIEW_MODEL",
     "GitTreeDirtyError",
     "PhaseInfo",
@@ -308,7 +310,7 @@ def dispatch_verification_repair_turn(
     phase_num: int,
     task_num: int,
     error_message: str,
-    exec_model: str = DEFAULT_EXEC_MODEL,
+    exec_model: str = DEFAULT_REPAIR_MODEL,
     timeout: float = 900.0,
     cwd: Optional[Path] = None,
     stream_config: Optional[TurnStreamConfig] = None,
@@ -353,6 +355,7 @@ def dispatch_tier2_execution(
     skip_plan: bool = False,
     stream_config: Optional[TurnStreamConfig] = None,
     profile: Optional[RepoProfile] = None,
+    repair_model: Optional[str] = None,
 ) -> bool:
     """Dispatch a Tier 2 execution turn with cleanliness gate, bounded repair, and rollback."""
     work_dir, prof, track_dir = _resolve_context(track_name, cwd=cwd, profile=profile)
@@ -433,7 +436,7 @@ def dispatch_tier2_execution(
             phase_num,
             task_num,
             error_message=str(first_err),
-            exec_model=exec_model,
+            exec_model=repair_model or exec_model,
             timeout=timeout,
             cwd=work_dir,
             stream_config=stream_config,
