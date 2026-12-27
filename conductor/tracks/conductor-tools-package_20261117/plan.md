@@ -138,7 +138,7 @@
     - [x] Run `npm run test:agent:all` and confirm all portable, integration smoke, and `agent-resolve` tests pass
 - [x] Task: Conductor - User Manual Verification 'Phase 9: Python-3.6-Safe CLI Shims, plan_parser.py Removal & Integration Smoke Suites' (Protocol in workflow.md) [commit: e56f79a8]
 
-## Phase 10: Documentation Synchronization
+## Phase 10: Documentation Synchronization [checkpoint: e9388813]
 - [x] Task: Create `scripts/conductor-tools/README.md` with CLI guide, `conductor/profile.toml` schema reference, canonical glossary, and design rationale [exempt: docs] [commit: 89ad3146]
     - [x] Document `conductor-prompt` and `conductor-auto` CLI usage, `-C`/`--repo-root`, `--review`, `CONDUCTOR_BRAIN_DIR`/`--brain-dir`, and standalone installation (`pipx`/`uv tool`)
     - [x] Document all 9 `conductor/profile.toml` sections (replace-on-key merge rules & strict validation), canonical tooling glossary, and pre-computation/zero-amnesia design rationale
@@ -146,4 +146,4 @@
     - [x] Update `scripts/README.md`, `docs/agents/conductor-auto.md`, `conductor/workflow.md`, and `conductor/docs/implement-prompt.md`
     - [x] Update `scripts/agent/CHANGELOG.md` under `## [Unreleased]`
     - [x] Verify zero stale references to `plan_parser.py` or `--full` across docs and confirm root `CONTEXT.md` is untouched
-- [ ] Task: Conductor - User Manual Verification 'Phase 10: Documentation Synchronization' (Protocol in workflow.md)
+- [x] Task: Conductor - User Manual Verification 'Phase 10: Documentation Synchronization' (Protocol in workflow.md) [commit: e9388813]
