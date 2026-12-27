@@ -47,8 +47,10 @@
     "db:gen-types": "./scripts/bin/db-docker-env.sh gen-types",
     "session:inspect": "node scripts/agent/inspect-session.mjs",
     "conductor:prompt": "python3 scripts/agent/generate-prompt.py",
+    "conductor:auto": "python3 scripts/agent/conductor-auto.py",
+    "test:conductor-tools": "python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools",
     "test:agent": "python3.12 -m unittest discover -s scripts/agent-resolve/tests -t scripts/agent-resolve",
-    "test:agent:all": "python3.12 -m unittest discover -s scripts/__tests__ && python3.12 -m unittest discover -s scripts/agent-resolve/tests -t scripts/agent-resolve"
+    "test:agent:all": "npm run test:conductor-tools && python3.12 -m unittest discover -s scripts/__tests__ && npm run test:agent"
   },
   "dependencies": {
     "@googlemaps/js-api-loader": "^2.1.3",
