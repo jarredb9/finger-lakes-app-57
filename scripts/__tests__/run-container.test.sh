@@ -356,6 +356,39 @@ test_common_ci_docker() {
 }
 test_common_ci_docker
 
+test_check_container_environment_surfaces_newuidmap_error() {
+    echo -n "Running test: Common: check_container_environment surfaces podman unshare error and newuidmap hint... "
+    local fail_bin="$TEMP_DIR/fail_podman_bin"
+    mkdir -p "$fail_bin"
+    cat << 'EOF' > "$fail_bin/podman"
+#!/bin/bash
+echo 'Error: cannot set up namespace using "/usr/bin/newuidmap": should have setuid or have filecaps setuid: exit status 1' >&2
+exit 1
+EOF
+    chmod +x "$fail_bin/podman"
+
+    set +e
+    local stderr_log="$TEMP_DIR/check_env_err.log"
+    (
+        export PATH="$fail_bin:$PATH"
+        source "$PROJECT_ROOT/scripts/containers/container-common.sh"
+        check_container_environment "podman"
+    ) >/dev/null 2> "$stderr_log"
+    local exit_code=$?
+    set -e
+
+    if [ $exit_code -eq 1 ] && \
+       grep -q "Podman output: .*newuidmap" "$stderr_log" && \
+       grep -q "sudo rpm --setcaps shadow-utils" "$stderr_log"; then
+        echo "✓ PASSED"
+        PASSED=$((PASSED + 1))
+    else
+        echo "✗ FAILED (exit: $exit_code, stderr: $(cat "$stderr_log" 2>/dev/null))"
+        FAILED=$((FAILED + 1))
+    fi
+}
+test_check_container_environment_surfaces_newuidmap_error
+
 echo ""
 echo "=== Running ensure_container_image() Retry & Backoff Unit Tests ==="
 

@@ -1,0 +1,665 @@
+"""Single-pass verification strategy engine, task classification, and checkpoint context collection."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import re
+import shlex
+from typing import Optional, Sequence
+
+from conductor_tools import git_scope
+from conductor_tools._shell_cmd import (
+    BLOCKED_ENV_VARS,
+    ENV_ASSIGNMENT_RE,
+    ParsedCommand,
+    filter_idempotent_verification_cmd,
+    has_leading_env_assignment,
+    is_cd_segment,
+    is_executable_subtask_cmd,
+    is_static_analysis_cmd,
+    is_type_check_cmd,
+    parse_verification_commands,
+    split_unquoted_and_chains,
+    strip_leading_env_assignments,
+    strip_static_analysis_segments,
+    strip_trailing_cd_segments,
+)
+from conductor_tools.models import (
+    ConductorError,
+    PhaseCheckpointContext,
+    PromptMode,
+    TaskBlueprint,
+    TaskInfo,
+    TrackPlan,
+    VerificationStrategy,
+)
+from conductor_tools.parser import (
+    EXEMPT_RE,
+    extract_backtick_spans,
+    is_checkpoint_task,
+    is_metadata_path,
+    is_test_file,
+    parse_task_blueprint,
+    strip_task_annotations,
+)
+from conductor_tools.profile import (
+    DomainRule,
+    RepoProfile,
+    SuiteConfig,
+    TypeCheckProfile,
+)
+
+_BACKTICK_FILE_RE = re.compile(r"^[a-zA-Z0-9_\-/\.]+\.[a-zA-Z0-9]+$")
+_SIBLING_PLAN_RE_TEMPLATE = r"^phase-{phase_num}-task-(\d+)-plan\.md$"
+
+
+# ---------------------------------------------------------------------------
+# Task Mode & Phase Domain Classification
+# ---------------------------------------------------------------------------
+
+
+def _extract_exempt_category(text: str) -> Optional[str]:
+    """Extract normalized lowercase exempt category from `[exempt: ...]` if present."""
+    match = EXEMPT_RE.search(text)
+    if not match:
+        return None
+    return match.group(1).strip().lower() or None
+
+
+def classify_task_mode(
+    task_desc: str,
+    *,
+    exempt: Optional[str] = None,
+    mode_override: Optional[PromptMode] = None,
+    is_checkpoint: Optional[bool] = None,
+    profile: Optional[RepoProfile] = None,
+) -> PromptMode:
+    """Classify a task into `CHECKPOINT`, `EXEMPT`, `RED`, or `GREEN` mode."""
+    prof = profile if profile is not None else RepoProfile()
+    checkpoint_flag = (
+        is_checkpoint if is_checkpoint is not None else is_checkpoint_task(task_desc)
+    )
+
+    if mode_override is not None:
+        if checkpoint_flag and mode_override != PromptMode.CHECKPOINT:
+            raise ConductorError("Cannot override checkpoint task mode")
+        return mode_override
+
+    if checkpoint_flag:
+        return PromptMode.CHECKPOINT
+
+    exempt_cat = (
+        exempt.strip().lower()
+        if exempt is not None and exempt.strip()
+        else _extract_exempt_category(task_desc)
+    )
+    if exempt_cat:
+        if exempt_cat not in prof.exempt:
+            raise ConductorError(f"Unknown exempt category {exempt_cat!r}")
+        return PromptMode.EXEMPT
+
+    desc_lower = task_desc.lower().strip()
+    if (
+        desc_lower.startswith("test(")
+        or desc_lower.startswith("write failing")
+        or "red phase" in desc_lower
+        or "(red)" in desc_lower
+        or "failing unit test" in desc_lower
+        or "failing test" in desc_lower
+        or "failing integration" in desc_lower
+    ):
+        return PromptMode.RED
+
+    return PromptMode.GREEN
+
+
+def classify_phase_domain(
+    changed_files: Sequence[str],
+    tasks: Sequence[TaskInfo] = (),
+    domains: Optional[dict[str, DomainRule]] = None,
+) -> str:
+    """Classify a phase into a configured domain by rule priority, falling back to `backend_tooling`."""
+    if not domains:
+        return "backend_tooling"
+
+    ordered_domains = sorted(
+        domains.items(),
+        key=lambda item: item[1].priority,
+        reverse=True,
+    )
+
+    normalized_files = [git_scope.normalize_repo_path(f) for f in changed_files]
+    if normalized_files:
+        for domain_name, rule in ordered_domains:
+            for norm in normalized_files:
+                if (
+                    norm in rule.exact_paths
+                    or any(norm.startswith(p) for p in rule.path_prefixes)
+                    or any(sub in norm for sub in rule.path_substrings)
+                ):
+                    return domain_name
+    else:
+        all_text = " ".join(
+            f"{t.description} {' '.join(t.subtasks)}" for t in tasks
+        ).lower()
+        for domain_name, rule in ordered_domains:
+            if any(kw.lower() in all_text for kw in rule.keywords):
+                return domain_name
+
+    return "backend_tooling"
+
+
+# ---------------------------------------------------------------------------
+# Suite Routing & Type-Check Gating Helpers
+# ---------------------------------------------------------------------------
+
+
+def _file_matches_suite(filepath: str, suite: SuiteConfig) -> bool:
+    """Return True when `filepath` matches `suite`'s prefix/suffix filters without exclusion."""
+    if suite.exclude_suffixes and any(filepath.endswith(s) for s in suite.exclude_suffixes):
+        return False
+    if not suite.path_prefixes and not suite.path_suffixes:
+        return False
+    if suite.path_prefixes and not any(filepath.startswith(p) for p in suite.path_prefixes):
+        return False
+    if suite.path_suffixes and not any(filepath.endswith(s) for s in suite.path_suffixes):
+        return False
+    return True
+
+
+def _build_suite_commands(
+    files: Sequence[str],
+    desc_lower: str,
+    suites: Sequence[SuiteConfig],
+    *,
+    include_full_suite: bool = False,
+) -> list[str]:
+    """Build ordered, deduplicated verification commands across all matching `[[suites]]`."""
+    commands: list[str] = []
+    seen_cmds: set[str] = set()
+    unique_files = list(dict.fromkeys(files))
+
+    for suite in suites:
+        matched = [f for f in unique_files if _file_matches_suite(f, suite)]
+        emitted: Optional[str] = None
+        if include_full_suite and suite.include_in_full_suite:
+            emitted = suite.full_cmd
+        elif matched:
+            if suite.targeted_cmd:
+                if "{files}" in suite.targeted_cmd:
+                    quoted_files = " ".join(shlex.quote(f) for f in matched)
+                    emitted = suite.targeted_cmd.replace("{files}", quoted_files)
+                else:
+                    emitted = suite.targeted_cmd
+            else:
+                emitted = suite.full_cmd
+        elif suite.keywords and any(kw.lower() in desc_lower for kw in suite.keywords):
+            emitted = suite.full_cmd
+
+        if emitted and emitted not in seen_cmds:
+            seen_cmds.add(emitted)
+            commands.append(emitted)
+
+    return commands
+
+
+def _should_append_type_check(
+    target_files: Sequence[str],
+    commands: Sequence[str],
+    type_check: TypeCheckProfile,
+    *,
+    wants_type_check: bool = False,
+    allow_empty_fallback: bool = True,
+) -> bool:
+    """Determine whether `type_check.cmd` should be appended to `commands`."""
+    if not type_check.cmd or not type_check.cmd.strip():
+        return False
+    if any(tok in cmd for cmd in commands for tok in type_check.check_tokens):
+        return False
+    if any(
+        is_type_check_cmd(seg, type_check)
+        for cmd in commands
+        for seg in split_unquoted_and_chains(cmd, reject_shell_ops=False)
+    ):
+        return False
+    if wants_type_check:
+        return True
+    if not target_files:
+        return allow_empty_fallback
+    if not type_check.extensions:
+        return True
+    return any(f.endswith(type_check.extensions) for f in target_files)
+
+
+# ---------------------------------------------------------------------------
+# Phase Checkpoint Context Collection & Single-Pass Strategy Inference
+# ---------------------------------------------------------------------------
+
+
+def collect_phase_checkpoint_context(
+    track_plan: TrackPlan,
+    phase_num: Optional[int],
+    task_num: Optional[int],
+    *,
+    profile: Optional[RepoProfile] = None,
+    cwd: Optional[Path] = None,
+) -> PhaseCheckpointContext:
+    """Aggregate git diff scope, sibling plans, idempotent commands, and domain for a checkpoint."""
+    prof = profile if profile is not None else RepoProfile()
+    work_dir = git_scope.infer_repo_root_from_track(track_plan.track_dir, repo_root=cwd)
+
+    phase_info = track_plan.phases.get(phase_num) if phase_num is not None else None
+    phase_tasks = phase_info.tasks if phase_info is not None else ()
+    non_checkpoint_tasks = [t for t in phase_tasks if not t.is_checkpoint]
+
+    checkpoint_plan_path = (
+        track_plan.track_dir / f"phase-{phase_num}-task-{task_num}-plan.md"
+        if phase_num is not None and task_num is not None
+        else None
+    )
+    has_checkpoint_plan = bool(checkpoint_plan_path and checkpoint_plan_path.is_file())
+
+    sibling_plans: list[tuple[int, Path]] = []
+    if phase_num is not None and track_plan.track_dir.is_dir():
+        plan_re = re.compile(_SIBLING_PLAN_RE_TEMPLATE.format(phase_num=phase_num))
+        for entry in track_plan.track_dir.iterdir():
+            if not entry.is_file():
+                continue
+            match = plan_re.match(entry.name)
+            if not match:
+                continue
+            idx = int(match.group(1))
+            if idx != task_num:
+                sibling_plans.append((idx, entry))
+        sibling_plans.sort(key=lambda item: item[0])
+
+    sibling_targets: list[str] = []
+    seen_targets: set[str] = set()
+    harvested_raw_cmds: list[str] = []
+    seen_raw_cmds: set[str] = set()
+
+    for _, sp_path in sibling_plans:
+        sp_bp = parse_task_blueprint(sp_path, path_rules=prof.paths)
+        for tf in sp_bp.target_files:
+            if not is_metadata_path(tf, prof.paths) and tf not in seen_targets:
+                seen_targets.add(tf)
+                sibling_targets.append(tf)
+        for cmd in sp_bp.verification_commands:
+            if cmd not in seen_raw_cmds:
+                seen_raw_cmds.add(cmd)
+                harvested_raw_cmds.append(cmd)
+
+    for task in non_checkpoint_tasks:
+        for span in extract_backtick_spans([task.description, *task.subtasks]):
+            if is_executable_subtask_cmd(span, prof.safety):
+                if span not in seen_raw_cmds:
+                    seen_raw_cmds.add(span)
+                    harvested_raw_cmds.append(span)
+            elif (
+                "/" in span
+                and " " not in span
+                and _BACKTICK_FILE_RE.match(span)
+                and not is_metadata_path(span, prof.paths)
+                and not is_test_file(span, prof.paths)
+                and span not in seen_targets
+            ):
+                seen_targets.add(span)
+                sibling_targets.append(span)
+
+    baseline_sha = git_scope.resolve_phase_baseline_sha(
+        track_plan.phases, phase_num, work_dir
+    )
+    end_sha = git_scope.resolve_phase_end_sha(track_plan.phases, phase_num, work_dir)
+
+    phase_has_activity = any(
+        t.status in ("complete", "in_progress") or t.commit_sha
+        for t in non_checkpoint_tasks
+    )
+    git_changed_files: tuple[str, ...] = ()
+    if phase_has_activity and baseline_sha:
+        git_changed_files = git_scope.get_phase_changed_files(
+            baseline_sha,
+            end_sha,
+            cwd=work_dir,
+            path_rules=prof.paths,
+        )
+
+    changed_files = tuple(dict.fromkeys((*git_changed_files, *sibling_targets)))
+
+    commands: list[str] = []
+    seen_cmds: set[str] = set()
+
+    # Tier 1: Explicit checkpoint plan verification commands
+    if has_checkpoint_plan and checkpoint_plan_path is not None:
+        cp_bp = parse_task_blueprint(checkpoint_plan_path, path_rules=prof.paths)
+        for raw_cmd in cp_bp.verification_commands:
+            filtered = filter_idempotent_verification_cmd(raw_cmd, prof.safety)
+            if filtered and filtered not in seen_cmds:
+                seen_cmds.add(filtered)
+                commands.append(filtered)
+
+    # Tier 2: Filtered verification commands harvested from sibling plans and subtasks
+    if not commands:
+        for raw_cmd in harvested_raw_cmds:
+            filtered = filter_idempotent_verification_cmd(raw_cmd, prof.safety)
+            if filtered and filtered not in seen_cmds:
+                seen_cmds.add(filtered)
+                commands.append(filtered)
+        if commands and _should_append_type_check(
+            changed_files, commands, prof.type_check, allow_empty_fallback=False
+        ):
+            if prof.type_check.cmd and prof.type_check.cmd not in seen_cmds:
+                seen_cmds.add(prof.type_check.cmd)
+                commands.append(prof.type_check.cmd)
+
+    # Tier 3: Suite commands derived from changed_files
+    if not commands and changed_files:
+        commands = _build_suite_commands(changed_files, "", prof.suites)
+        if _should_append_type_check(
+            changed_files, commands, prof.type_check, allow_empty_fallback=False
+        ):
+            if prof.type_check.cmd and prof.type_check.cmd not in commands:
+                commands.append(prof.type_check.cmd)
+
+    # Tier 4: Domain / docs-exempt / supervisor fallbacks
+    domain = classify_phase_domain(changed_files, non_checkpoint_tasks, prof.domains)
+    if not commands:
+        all_docs_exempt = bool(non_checkpoint_tasks) and all(
+            (t.exempt or _extract_exempt_category(t.description) or "").lower() == "docs"
+            for t in non_checkpoint_tasks
+        )
+        if all_docs_exempt and "docs" in prof.exempt and prof.exempt["docs"].commands:
+            commands = list(prof.exempt["docs"].commands)
+        elif domain in prof.domains and prof.domains[domain].fallback_cmds:
+            commands = list(prof.domains[domain].fallback_cmds)
+        elif prof.supervisor.default_test_cmd:
+            commands = [prof.supervisor.default_test_cmd]
+
+    clean_phase_name = (
+        phase_info.name
+        if phase_info is not None and phase_info.name
+        else (f"Phase {phase_num}" if phase_num is not None else "")
+    )
+    raw_heading = (
+        phase_info.raw_heading
+        if phase_info is not None and phase_info.raw_heading
+        else (f"## Phase {phase_num}: {clean_phase_name}".strip() if phase_num is not None else "")
+    )
+
+    return PhaseCheckpointContext(
+        baseline_sha=baseline_sha,
+        end_sha=end_sha,
+        changed_files=changed_files,
+        sibling_plans=tuple(git_scope.rel_to_root(p, work_dir) for _, p in sibling_plans),
+        commands=tuple(commands),
+        domain=domain,
+        has_checkpoint_plan=has_checkpoint_plan,
+        clean_phase_name=clean_phase_name,
+        raw_heading=raw_heading,
+    )
+
+
+def infer_verification_strategy(
+    track_plan: TrackPlan,
+    phase_num: Optional[int],
+    task_num: Optional[int],
+    *,
+    task: Optional[TaskInfo] = None,
+    task_desc: str = "",
+    subtasks: Sequence[str] = (),
+    blueprint: Optional[TaskBlueprint] = None,
+    mode_override: Optional[PromptMode] = None,
+    exempt: Optional[str] = None,
+    profile: Optional[RepoProfile] = None,
+    cwd: Optional[Path] = None,
+) -> VerificationStrategy:
+    """Compute a single-pass `VerificationStrategy` driven by `RepoProfile` and `TrackPlan`."""
+    prof = profile if profile is not None else RepoProfile()
+    work_dir = git_scope.infer_repo_root_from_track(track_plan.track_dir, repo_root=cwd)
+    scope = git_scope.derive_scope(track_plan.track_name)
+
+    resolved_task = task
+    if resolved_task is None and phase_num is not None and task_num is not None:
+        phase_obj = track_plan.phases.get(phase_num)
+        if phase_obj is not None:
+            resolved_task = next(
+                (t for t in phase_obj.tasks if t.task_num == task_num),
+                None,
+            )
+
+    resolved_desc = task_desc or (resolved_task.description if resolved_task is not None else "")
+    resolved_subtasks = (
+        tuple(subtasks)
+        if subtasks
+        else (resolved_task.subtasks if resolved_task is not None else ())
+    )
+
+    if blueprint is not None:
+        resolved_blueprint = blueprint
+    elif phase_num is not None and task_num is not None:
+        bp_path = track_plan.track_dir / f"phase-{phase_num}-task-{task_num}-plan.md"
+        resolved_blueprint = parse_task_blueprint(
+            bp_path,
+            path_rules=prof.paths,
+            task_desc=resolved_desc,
+            subtasks=resolved_subtasks,
+        )
+    else:
+        resolved_blueprint = TaskBlueprint(plan_path=track_plan.track_dir)
+
+    resolved_exempt: Optional[str] = None
+    if exempt is not None and exempt.strip():
+        resolved_exempt = exempt.strip().lower()
+    else:
+        resolved_exempt = _extract_exempt_category(resolved_desc)
+        if resolved_exempt is None and resolved_task is not None and resolved_task.exempt:
+            resolved_exempt = resolved_task.exempt.strip().lower() or None
+
+    mode = classify_task_mode(
+        resolved_desc,
+        exempt=resolved_exempt,
+        mode_override=mode_override,
+        is_checkpoint=(resolved_task.is_checkpoint if resolved_task is not None else None),
+        profile=prof,
+    )
+
+    if mode == PromptMode.CHECKPOINT:
+        checkpoint_ctx = collect_phase_checkpoint_context(
+            track_plan,
+            phase_num,
+            task_num,
+            profile=prof,
+            cwd=work_dir,
+        )
+        return VerificationStrategy(
+            mode=PromptMode.CHECKPOINT,
+            commands=checkpoint_ctx.commands,
+            instruction=(
+                "- Verify phase test coverage and diff-gated verification commands, "
+                "present domain-appropriate manual verification to user, await confirmation, "
+                "create checkpoint commit and auditable git notes."
+            ),
+            commit_msg=f"conductor(checkpoint): Checkpoint end of Phase {phase_num}",
+            is_red=False,
+            is_checkpoint=True,
+            exempt=None,
+            checkpoint_context=checkpoint_ctx,
+            is_python_only=False,
+        )
+
+    if mode == PromptMode.EXEMPT:
+        if not resolved_exempt or resolved_exempt not in prof.exempt:
+            raise ConductorError(f"Unknown exempt category {resolved_exempt!r}")
+        rule = prof.exempt[resolved_exempt]
+        clean_desc = strip_task_annotations(resolved_desc)
+        if not clean_desc:
+            clean_desc = (
+                f"Execute Phase {phase_num} Task {task_num}"
+                if phase_num is not None and task_num is not None
+                else "Execute exempt task"
+            )
+        commit_msg = f"{rule.commit_prefix}({scope}): {clean_desc}".replace("`", "")
+        instruction = rule.instruction or f"- Verify exempt task ({resolved_exempt})."
+        return VerificationStrategy(
+            mode=PromptMode.EXEMPT,
+            commands=tuple(rule.commands),
+            instruction=instruction,
+            commit_msg=commit_msg,
+            is_red=False,
+            is_checkpoint=False,
+            exempt=resolved_exempt,
+            checkpoint_context=None,
+            is_python_only=False,
+        )
+
+    is_red = mode == PromptMode.RED
+
+    explicit_subtask_cmds: list[str] = []
+    for span in extract_backtick_spans(resolved_subtasks):
+        if not is_executable_subtask_cmd(span, prof.safety):
+            continue
+        candidate = (
+            strip_static_analysis_segments(span, prof.supervisor)
+            if is_red
+            else span
+        )
+        if candidate and candidate not in explicit_subtask_cmds:
+            explicit_subtask_cmds.append(candidate)
+
+    all_files = tuple(
+        dict.fromkeys(
+            (*resolved_blueprint.target_files, *resolved_blueprint.referenced_test_files)
+        )
+    )
+    is_python_only = bool(all_files) and all(f.endswith((".py", ".toml")) for f in all_files)
+
+    all_task_text = f"{resolved_desc}\n" + "\n".join(resolved_subtasks)
+    desc_lower = all_task_text.lower()
+    task_desc_lower = resolved_desc.lower()
+    is_full_suite = any(
+        kw.lower() in desc_lower for kw in prof.supervisor.full_suite_keywords
+    )
+
+    commands: list[str] = []
+    if resolved_blueprint.verification_commands:
+        if is_red:
+            for raw_cmd in resolved_blueprint.verification_commands:
+                stripped = strip_static_analysis_segments(raw_cmd, prof.supervisor)
+                if stripped and stripped not in commands:
+                    commands.append(stripped)
+        else:
+            for raw_cmd in resolved_blueprint.verification_commands:
+                if raw_cmd not in commands:
+                    commands.append(raw_cmd)
+    else:
+        commands = _build_suite_commands(
+            all_files,
+            desc_lower,
+            prof.suites,
+            include_full_suite=(not is_red and is_full_suite),
+        )
+        if not commands:
+            commands = list(explicit_subtask_cmds)
+        if not commands:
+            full_cmds = [s.full_cmd for s in prof.suites if s.include_in_full_suite]
+            if full_cmds:
+                commands = list(dict.fromkeys(full_cmds))
+            elif prof.supervisor.default_test_cmd:
+                commands = [prof.supervisor.default_test_cmd]
+
+    for cmd in explicit_subtask_cmds:
+        if cmd not in commands:
+            commands.append(cmd)
+
+    if is_red and not commands:
+        commands = _build_suite_commands(
+            all_files,
+            desc_lower,
+            prof.suites,
+            include_full_suite=False,
+        )
+        if not commands and prof.supervisor.default_test_cmd:
+            commands = [prof.supervisor.default_test_cmd]
+
+    if not is_red:
+        wants_type_check = any(
+            k in desc_lower for k in ("type-check", "type checking", "types pass")
+        )
+        if _should_append_type_check(
+            all_files,
+            commands,
+            prof.type_check,
+            wants_type_check=wants_type_check,
+            allow_empty_fallback=True,
+        ):
+            if prof.type_check.cmd and prof.type_check.cmd not in commands:
+                commands.append(prof.type_check.cmd)
+
+    is_green_impl = "green phase" in task_desc_lower or task_desc_lower.startswith("implement ")
+    if is_red or (
+        not is_green_impl
+        and (
+            is_full_suite
+            or "regression" in task_desc_lower
+            or "test execution" in task_desc_lower
+        )
+    ):
+        default_verb = "test"
+    elif "refactor" in task_desc_lower:
+        default_verb = "refactor"
+    elif "cleanup" in task_desc_lower or "scaffolding" in task_desc_lower:
+        default_verb = "chore"
+    else:
+        default_verb = "feat"
+
+    if is_red:
+        fallback_desc = f"Add failing tests for Phase {phase_num} Task {task_num}"
+        instruction = "- Confirm new tests fail with expected assertions (Red phase). DO NOT implement application code."
+    elif resolved_blueprint.verification_commands:
+        fallback_desc = f"Implement Phase {phase_num} Task {task_num}"
+        instruction = "- Execute the verification protocol from the plan and confirm all checks pass."
+    elif is_full_suite:
+        fallback_desc = f"Execute full automated test suite for Phase {phase_num} Task {task_num}"
+        instruction = "- Verify full test suite and checks pass cleanly before committing."
+    else:
+        fallback_desc = f"Implement Phase {phase_num} Task {task_num}"
+        instruction = "- Run targeted verification commands and confirm all checks pass cleanly."
+
+    clean_non_exempt_desc = (
+        strip_task_annotations(resolved_desc) if mode_override is not None else resolved_desc
+    )
+    commit_msg = f"{default_verb}({scope}): {clean_non_exempt_desc or fallback_desc}".replace("`", "")
+
+    return VerificationStrategy(
+        mode=mode,
+        commands=tuple(commands),
+        instruction=instruction,
+        commit_msg=commit_msg,
+        is_red=is_red,
+        is_checkpoint=False,
+        exempt=None,
+        checkpoint_context=None,
+        is_python_only=is_python_only,
+    )
+
+
+__all__ = [
+    "BLOCKED_ENV_VARS",
+    "ENV_ASSIGNMENT_RE",
+    "ParsedCommand",
+    "classify_phase_domain",
+    "classify_task_mode",
+    "collect_phase_checkpoint_context",
+    "filter_idempotent_verification_cmd",
+    "has_leading_env_assignment",
+    "infer_verification_strategy",
+    "is_cd_segment",
+    "is_executable_subtask_cmd",
+    "is_static_analysis_cmd",
+    "is_type_check_cmd",
+    "parse_verification_commands",
+    "split_unquoted_and_chains",
+    "strip_leading_env_assignments",
+    "strip_static_analysis_segments",
+    "strip_trailing_cd_segments",
+]
