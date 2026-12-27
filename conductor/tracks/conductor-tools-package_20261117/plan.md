@@ -48,7 +48,7 @@
 ### Phase: Review Fixes
 - [x] Task: Apply Phase 3 review remediations (strip Red-mode chained subtask static analysis via `strip_static_analysis_segments`, clean `[exempt]`/SHA on `mode_override` commit messages, check `&&` segments in `_should_append_type_check`, infer repo root when `cwd=None`) [commit: 98e3c6e5]
 
-## Phase 4: Prompt Templates & `conductor-prompt` CLI
+## Phase 4: Prompt Templates & `conductor-prompt` CLI [checkpoint: cd652a44]
 - [x] Task: Write failing unit tests for `templates.py` (TDD Red phase) [commit: 84751aa8]
     - [x] Create `scripts/conductor-tools/tests/test_templates.py` testing Plan (including verification-command shell constraints in `Execution Verification Protocol`), Red, Green, Exempt, Checkpoint (interactive & `--unattended`), Recovery, and Gate 2 Review prompt rendering (`build_review_prompt`) driven by `RepoProfile`, plus `generate_turn_prompt()` in-process helper and removal of composite TDD branch
     - [x] Run `python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools -p "test_templates.py"` and confirm expected failures
@@ -61,7 +61,7 @@
 - [x] Task: Implement `prompt_cli.py` (TDD Green phase) [commit: a63b94d6]
     - [x] Implement `scripts/conductor-tools/conductor_tools/prompt_cli.py` supporting `-C`/`--repo-root`, `--review`, mode overrides, and all prompt modes (without `--full`)
     - [x] Run `python3.12 -m unittest discover -s scripts/conductor-tools/tests -t scripts/conductor-tools` and confirm all Phase 4 tests pass
-- [ ] Task: Conductor - User Manual Verification 'Phase 4: Prompt Templates & conductor-prompt CLI' (Protocol in workflow.md)
+- [x] Task: Conductor - User Manual Verification 'Phase 4: Prompt Templates & conductor-prompt CLI' (Protocol in workflow.md) [commit: cd652a44]
 
 ## Phase 5: Streaming Telemetry, Subprocess Adapter & Model Matrix
 - [ ] Task: Write failing unit tests for `streaming.py` (TDD Red phase)
