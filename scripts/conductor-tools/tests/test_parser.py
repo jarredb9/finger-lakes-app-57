@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from conductor_tools import git_scope, parser as parser_mod
 from conductor_tools.models import PhaseInfo, TaskBlueprint, TaskInfo, TrackPlan
 from conductor_tools.parser import (
     extract_backtick_spans,
@@ -18,6 +19,7 @@ from conductor_tools.parser import (
     is_checkpoint_task,
     is_metadata_path,
     is_test_file,
+    normalize_repo_path,
     parse_plan_file,
     parse_plan_markdown,
     parse_review_severity,
@@ -25,6 +27,7 @@ from conductor_tools.parser import (
     parse_task_blueprint_markdown,
     parse_track_plan,
     parse_tracks_registry,
+    strip_task_annotations,
 )
 from conductor_tools.profile import PathRules, PlanningProfile
 
@@ -360,8 +363,81 @@ class TestPlanMarkdownParsing(unittest.TestCase):
         self.assertIsNone(find_next_pending_task(all_done))
 
 
+class TestTaskAnnotationStripping(unittest.TestCase):
+    """Verify canonical `strip_task_annotations` tag, SHA, and whitespace stripping."""
+
+    def test_strips_exempt_tags_single_multiple_mixed_case_and_reversed_order(self) -> None:
+        self.assertEqual(
+            strip_task_annotations("Update docs [exempt: docs]"),
+            "Update docs",
+        )
+        self.assertEqual(
+            strip_task_annotations("Style [EXEMPT: UI] and [exempt: scripts]"),
+            "Style and",
+        )
+        self.assertEqual(
+            strip_task_annotations("Update docs [commit: 1234567] [exempt: docs]"),
+            "Update docs",
+        )
+
+    def test_strips_all_structured_sha_formats(self) -> None:
+        cases = (
+            ("Paren SHA (1234567)", "Paren SHA"),
+            ("Backtick paren SHA (`abcdef0`)", "Backtick paren SHA"),
+            ("Commit bracket `[commit: 89abcdef]`", "Commit bracket"),
+            ("Checkpoint bracket [checkpoint: 0123456789abcdef]", "Checkpoint bracket"),
+            ("Plain bracket [deadbeef]", "Plain bracket"),
+        )
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                self.assertEqual(strip_task_annotations(raw), expected)
+
+    def test_strip_bare_sha_flag_and_non_double_stripping(self) -> None:
+        self.assertEqual(
+            strip_task_annotations("Completed task feedface", strip_bare_sha=True),
+            "Completed task",
+        )
+        self.assertEqual(
+            strip_task_annotations("Pending task ending in deadbeef", strip_bare_sha=False),
+            "Pending task ending in deadbeef",
+        )
+        # Structured SHA match must not fall through and strip a preceding hex word
+        self.assertEqual(
+            strip_task_annotations("Handle deadbeef [commit: 1234567]", strip_bare_sha=True),
+            "Handle deadbeef",
+        )
+
+    def test_strips_non_hex_checkpoint_collapses_whitespace_and_handles_tag_only(self) -> None:
+        self.assertEqual(
+            strip_task_annotations("Close phase   [checkpoint: TBD]"),
+            "Close phase",
+        )
+        self.assertEqual(
+            strip_task_annotations("  Update   spacing\t[exempt: infra]   (1234567)  "),
+            "Update spacing",
+        )
+        self.assertEqual(strip_task_annotations("[exempt: docs] [commit: abc1234]"), "")
+        self.assertEqual(strip_task_annotations("   "), "")
+
+
 class TestTaskBlueprintAndPathRules(unittest.TestCase):
     """Verify TaskBlueprint separation of target_files vs referenced_test_files via PathRules."""
+
+    def test_normalize_repo_path_and_git_scope_identity_reexport(self) -> None:
+        self.assertEqual(normalize_repo_path("  ./src\\app.py  "), "src/app.py")
+        self.assertEqual(normalize_repo_path("'`./lib\\util.ts`'"), "lib/util.ts")
+        self.assertEqual(
+            normalize_repo_path('"old path.py" -> "./sub\\new path.py"'),
+            "sub/new path.py",
+        )
+        self.assertEqual(normalize_repo_path("./.gemini/notes.md"), ".gemini/notes.md")
+        self.assertEqual(normalize_repo_path(".agents/rule.md"), ".agents/rule.md")
+        self.assertEqual(normalize_repo_path(""), "")
+        self.assertEqual(normalize_repo_path("   "), "")
+        self.assertEqual(normalize_repo_path('""'), "")
+
+        self.assertIs(git_scope.normalize_repo_path, parser_mod.normalize_repo_path)
+        self.assertFalse(hasattr(parser_mod, "_normalize_path"))
 
     def test_target_files_separated_from_referenced_test_files(self) -> None:
         blueprint_md = (

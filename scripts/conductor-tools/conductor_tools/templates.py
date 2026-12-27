@@ -24,17 +24,6 @@ _DEFAULT_NOTE_FIELDS = ("Task", "Summary", "Files", "Rationale")
 _DEFAULT_EXEMPT_COMMIT_PREFIXES = ("style(", "chore(", "types(", "docs(")
 
 
-def _infer_repo_root(track_dir: Path, repo_root: Optional[Path]) -> Path:
-    """Return `repo_root` when given, else walk upward from `track_dir` for repo markers."""
-    if repo_root is not None:
-        return Path(repo_root)
-    resolved = Path(track_dir).resolve()
-    for directory in (resolved, *resolved.parents):
-        if (directory / "conductor").is_dir() or (directory / ".git").exists():
-            return directory
-    return Path(track_dir)
-
-
 def _rel_track_dir(track_plan: TrackPlan, repo_root: Path) -> str:
     """Return the track directory path relative to `repo_root` in POSIX format."""
     return git_scope.rel_to_root(track_plan.track_dir, repo_root)
@@ -113,7 +102,7 @@ def get_preceding_context(
     if phase_num is None or task_num is None or task_num <= 1:
         return ""
 
-    root_dir = _infer_repo_root(track_plan.track_dir, repo_root)
+    root_dir = git_scope.infer_repo_root_from_track(track_plan.track_dir, repo_root)
     for prev_k in range(task_num - 1, 0, -1):
         candidate = track_plan.track_dir / f"phase-{phase_num}-task-{prev_k}-plan.md"
         if candidate.is_file():
@@ -200,7 +189,7 @@ def build_plan_prompt(
 ) -> str:
     """Build a headless Tier 1 planning prompt for a checkpoint or standard task."""
     prof = profile if profile is not None else RepoProfile()
-    work_dir = _infer_repo_root(track_plan.track_dir, repo_root)
+    work_dir = git_scope.infer_repo_root_from_track(track_plan.track_dir, repo_root)
     rel_track_dir = _rel_track_dir(track_plan, work_dir)
     resolved_task = _resolve_task_info(track_plan, phase_num, task_num, task=task)
     resolved_desc = task_desc or (resolved_task.description if resolved_task is not None else "")
@@ -325,7 +314,7 @@ def build_checkpoint_prompt(
 ) -> str:
     """Build a self-contained, diff-gated Phase Checkpoint prompt."""
     prof = profile if profile is not None else RepoProfile()
-    work_dir = _infer_repo_root(track_plan.track_dir, repo_root)
+    work_dir = git_scope.infer_repo_root_from_track(track_plan.track_dir, repo_root)
     rel_track_dir = _rel_track_dir(track_plan, work_dir)
     plan_file = f"{rel_track_dir}/phase-{phase_num}-task-{task_num}-plan.md"
 
@@ -482,7 +471,7 @@ def build_exec_prompt(
 ) -> str:
     """Build the Tier 2 execution prompt across Red, Green, Exempt, and Checkpoint modes."""
     prof = profile if profile is not None else RepoProfile()
-    work_dir = _infer_repo_root(track_plan.track_dir, repo_root)
+    work_dir = git_scope.infer_repo_root_from_track(track_plan.track_dir, repo_root)
     rel_track_dir = _rel_track_dir(track_plan, work_dir)
     resolved_task = _resolve_task_info(track_plan, phase_num, task_num, task=task)
     resolved_desc = task_desc or (resolved_task.description if resolved_task is not None else "")
@@ -687,7 +676,7 @@ def build_recovery_prompt(
 ) -> str:
     """Build a headless recovery prompt to verify and commit uncommitted task work."""
     prof = profile if profile is not None else RepoProfile()
-    work_dir = _infer_repo_root(track_plan.track_dir, repo_root)
+    work_dir = git_scope.infer_repo_root_from_track(track_plan.track_dir, repo_root)
     rel_track_dir = _rel_track_dir(track_plan, work_dir)
     note_fields = _format_note_fields(prof)
 
@@ -755,7 +744,7 @@ def generate_turn_prompt(
         raise ConductorError(f"Unsupported prompt mode: {mode!r}")
 
     if isinstance(track, TrackPlan):
-        work_dir = Path(cwd) if cwd is not None else _infer_repo_root(track.track_dir, None)
+        work_dir = git_scope.infer_repo_root_from_track(track.track_dir, cwd)
         prof = profile if profile is not None else load_repo_profile(repo_root=work_dir)
         track_plan = track
     else:

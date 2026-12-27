@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, mock_open, patch
 
+from conductor_tools import parser as parser_mod
 from conductor_tools.git_scope import (
     audit_git_commit_and_notes,
     check_working_tree_cleanliness,
@@ -18,6 +19,7 @@ from conductor_tools.git_scope import (
     get_diff_name_only,
     get_phase_changed_files,
     git_add_and_commit,
+    infer_repo_root_from_track,
     is_ephemeral_supervisor_path,
     is_supervisor_log_path,
     normalize_repo_path,
@@ -189,6 +191,74 @@ class TestResolveRepoRoot(unittest.TestCase):
             inner_script.write_text("", encoding="utf-8")
             with self.assertRaises(ConductorError):
                 resolve_repo_root(cwd=outside_cwd, script_path=inner_script)
+
+
+class TestInferRepoRootFromTrack(unittest.TestCase):
+    """Verify track-to-repo-root ancestor inference and explicit override passthrough."""
+
+    def test_explicit_repo_root_passthrough_without_disk_check(self) -> None:
+        synthetic_path = Path("/nonexistent/synthetic/repo")
+        self.assertEqual(
+            infer_repo_root_from_track("/some/track", repo_root=synthetic_path),
+            synthetic_path,
+        )
+        self.assertEqual(
+            infer_repo_root_from_track(Path("/some/track"), repo_root="/nonexistent/str/repo"),
+            Path("/nonexistent/str/repo"),
+        )
+
+    def test_resolves_conductor_ancestor_and_custom_conductor_dir_name(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            repo = Path(tmpdir) / "repo"
+            track_dir = repo / "conductor" / "tracks" / "demo_20261117"
+            track_dir.mkdir(parents=True)
+            self.assertEqual(infer_repo_root_from_track(track_dir), repo.resolve())
+
+            custom_repo = Path(tmpdir) / "custom_repo"
+            custom_track = custom_repo / "planning" / "tracks" / "demo"
+            custom_track.mkdir(parents=True)
+            self.assertEqual(
+                infer_repo_root_from_track(custom_track, conductor_dir_name="planning"),
+                custom_repo.resolve(),
+            )
+
+    def test_resolves_git_dir_and_worktree_file_without_conductor_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base = Path(tmpdir)
+            for kind in ("directory", "worktree_file"):
+                with self.subTest(git_marker=kind):
+                    repo = base / f"repo_{kind}"
+                    track_dir = repo / "tracks" / "demo"
+                    track_dir.mkdir(parents=True)
+                    git_marker = repo / ".git"
+                    if kind == "directory":
+                        git_marker.mkdir()
+                    else:
+                        git_marker.write_text("gitdir: /tmp/fake-worktree\n", encoding="utf-8")
+
+                    self.assertEqual(infer_repo_root_from_track(track_dir), repo.resolve())
+
+    def test_nested_git_boundary_does_not_escape_to_outer_conductor_repo(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            outer = Path(tmpdir) / "outer"
+            (outer / "conductor").mkdir(parents=True)
+            inner = outer / "sub" / "inner"
+            (inner / ".git").mkdir(parents=True)
+            inner_track = inner / "work" / "track-1"
+            inner_track.mkdir(parents=True)
+
+            self.assertEqual(infer_repo_root_from_track(inner_track), inner.resolve())
+
+    def test_track_dir_self_root_and_no_marker_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base = Path(tmpdir)
+            self_root = base / "self_root"
+            (self_root / "conductor").mkdir(parents=True)
+            self.assertEqual(infer_repo_root_from_track(self_root), self_root.resolve())
+
+            plain = base / "no_markers" / "nested"
+            plain.mkdir(parents=True)
+            self.assertEqual(infer_repo_root_from_track(plain), plain.resolve())
 
 
 class TestTrackRootAndScopeHelpers(unittest.TestCase):
@@ -502,6 +572,7 @@ class TestGitDiffStatusAndCleanliness(unittest.TestCase):
     """Verify path normalization, working tree cleanliness, diff queries, and commit helper."""
 
     def test_normalize_repo_path(self) -> None:
+        self.assertIs(normalize_repo_path, parser_mod.normalize_repo_path)
         self.assertEqual(normalize_repo_path("  ./src\\app.py  "), "src/app.py")
         self.assertEqual(normalize_repo_path('"docs/my file.md"'), "docs/my file.md")
         self.assertEqual(

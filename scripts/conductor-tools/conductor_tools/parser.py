@@ -203,6 +203,22 @@ def is_checkpoint_task(task_desc: str) -> bool:
     )
 
 
+def strip_task_annotations(
+    text: str,
+    *,
+    strip_bare_sha: bool = True,
+) -> str:
+    """Strip `[exempt: ...]`, trailing commit/checkpoint SHAs, and `[checkpoint: ...]` markers."""
+    clean = EXEMPT_RE.sub("", text).strip()
+    sha_stripped = TASK_SHA_RE.sub("", clean).strip()
+    if sha_stripped != clean:
+        clean = sha_stripped
+    elif strip_bare_sha:
+        clean = TASK_SHA_BARE_RE.sub("", clean).strip()
+    clean = _TRAILING_CHECKPOINT_RE.sub("", clean).strip()
+    return _WHITESPACE_RE.sub(" ", clean).strip()
+
+
 def _parse_task_line(line: str, task_num: int) -> Optional[_TaskBuilder]:
     """Parse a top-level Markdown task checkbox line into a mutable builder."""
     task_match = TASK_RE.match(line)
@@ -217,22 +233,18 @@ def _parse_task_line(line: str, task_num: int) -> Optional[_TaskBuilder]:
     exempt_match = EXEMPT_RE.search(task_desc)
     if exempt_match:
         exempt_cat = exempt_match.group(1).lower()
-        task_desc = EXEMPT_RE.sub("", task_desc).strip()
 
+    allow_bare_sha = status in ("complete", "skipped")
+    desc_without_exempt = EXEMPT_RE.sub("", task_desc).strip()
     commit_sha: Optional[str] = None
-    sha_match = TASK_SHA_RE.search(task_desc)
+    sha_match = TASK_SHA_RE.search(desc_without_exempt)
     # Only strip bare trailing hex tokens on complete/skipped tasks so pending hex words stay intact.
-    if not sha_match and status in ("complete", "skipped"):
-        sha_match = TASK_SHA_BARE_RE.search(task_desc)
-
+    if not sha_match and allow_bare_sha:
+        sha_match = TASK_SHA_BARE_RE.search(desc_without_exempt)
     if sha_match:
         commit_sha = next((g for g in sha_match.groups() if g is not None), None)
-        clean_desc = task_desc[: sha_match.start()].strip()
-    else:
-        clean_desc = task_desc
 
-    clean_desc = _TRAILING_CHECKPOINT_RE.sub("", clean_desc).strip()
-    clean_desc = _WHITESPACE_RE.sub(" ", clean_desc).strip()
+    clean_desc = strip_task_annotations(task_desc, strip_bare_sha=allow_bare_sha)
 
     return _TaskBuilder(
         task_num=task_num,
@@ -366,15 +378,24 @@ def find_next_pending_task(
 # ---------------------------------------------------------------------------
 
 
-def _normalize_path(filepath: str) -> str:
-    """Normalize quotes, backticks, renames, backslashes, and leading `./` segments."""
-    norm = filepath.strip().strip("'\"`")
-    if " -> " in norm:
-        norm = norm.split(" -> ")[-1].strip().strip("'\"`")
-    norm = norm.replace("\\", "/")
-    while norm.startswith("./"):
-        norm = norm[2:]
-    return norm
+def _strip_matching_quotes(text: str) -> str:
+    """Strip matching surrounding single/double quotes or backticks."""
+    cleaned = text
+    while len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ("'", '"', "`"):
+        cleaned = cleaned[1:-1]
+    return cleaned
+
+
+def normalize_repo_path(filepath: str) -> str:
+    """Normalize git/Markdown file paths while preserving dot-prefixed metadata dirs."""
+    clean = filepath.strip()
+    if " -> " in clean:
+        clean = clean.split(" -> ")[-1].strip()
+    clean = _strip_matching_quotes(clean)
+    clean = clean.replace("\\", "/")
+    while clean.startswith("./"):
+        clean = clean[2:]
+    return clean
 
 
 def is_metadata_path(
@@ -383,7 +404,7 @@ def is_metadata_path(
 ) -> bool:
     """Return True if `filepath` begins with any configured metadata prefix."""
     rules = path_rules if path_rules is not None else PathRules()
-    norm = _normalize_path(filepath)
+    norm = normalize_repo_path(filepath)
     if not norm:
         return False
     return any(norm.startswith(prefix) for prefix in rules.metadata_prefixes)
@@ -395,7 +416,7 @@ def is_test_file(
 ) -> bool:
     """Return True if `filepath` is a test file (not a bare directory) under `PathRules`."""
     rules = path_rules if path_rules is not None else PathRules()
-    norm = _normalize_path(filepath)
+    norm = normalize_repo_path(filepath)
     if not norm or norm.endswith("/"):
         return False
 
@@ -454,10 +475,7 @@ def extract_post_execution_info(
         content = content_or_path
 
     if task_desc:
-        clean_task = EXEMPT_RE.sub("", task_desc).strip()
-        clean_task = TASK_SHA_RE.sub("", clean_task).strip()
-        clean_task = TASK_SHA_BARE_RE.sub("", clean_task).strip()
-        clean_task = _WHITESPACE_RE.sub(" ", clean_task).strip()
+        clean_task = strip_task_annotations(task_desc)
         if clean_task and clean_task.lower() not in content.lower():
             return (None, None)
 
@@ -515,7 +533,7 @@ def _collect_test_paths_from_tokens(
         if "=" in token:
             candidates.append(token.split("=", 1)[1])
         for cand in candidates:
-            norm = _normalize_path(cand)
+            norm = normalize_repo_path(cand)
             if not norm or norm in seen:
                 continue
             if is_metadata_path(norm, rules):
@@ -551,7 +569,7 @@ def parse_task_blueprint_markdown(
     seen_targets: set[str] = set()
     for match in _TARGET_FILE_RE.findall(content):
         raw_path = next((g for g in match if g), "")
-        norm = _normalize_path(raw_path)
+        norm = normalize_repo_path(raw_path)
         if norm and not is_metadata_path(norm, rules) and norm not in seen_targets:
             seen_targets.add(norm)
             target_files.append(norm)
@@ -661,6 +679,7 @@ __all__ = [
     "is_checkpoint_task",
     "is_metadata_path",
     "is_test_file",
+    "normalize_repo_path",
     "parse_plan_file",
     "parse_plan_markdown",
     "parse_review_severity",
@@ -668,4 +687,5 @@ __all__ = [
     "parse_task_blueprint_markdown",
     "parse_track_plan",
     "parse_tracks_registry",
+    "strip_task_annotations",
 ]

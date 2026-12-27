@@ -16,7 +16,7 @@ from conductor_tools.models import (
     SupervisorInvariantError,
     TaskInfo,
 )
-from conductor_tools.parser import parse_plan_file
+from conductor_tools.parser import normalize_repo_path, parse_plan_file
 from conductor_tools.profile import PathRules, PlanningProfile, SupervisorProfile
 
 _HEX_SHA_RE = re.compile(r"^[a-f0-9]{7,40}$", re.IGNORECASE)
@@ -80,6 +80,22 @@ def resolve_repo_root(
     raise ConductorError(
         f"Could not locate repository root containing '{conductor_dir_name}/' from '{start_cwd}'"
     )
+
+
+def infer_repo_root_from_track(
+    track_dir: Union[str, Path],
+    repo_root: Optional[Union[str, Path]] = None,
+    *,
+    conductor_dir_name: str = "conductor",
+) -> Path:
+    """Return `repo_root` when provided, else walk upward from `track_dir` for repo markers."""
+    if repo_root is not None:
+        return Path(repo_root)
+    resolved = Path(track_dir).resolve()
+    for directory in (resolved, *resolved.parents):
+        if (directory / conductor_dir_name).is_dir() or (directory / ".git").exists():
+            return directory
+    return resolved
 
 
 def resolve_track_dir(
@@ -288,28 +304,8 @@ def resolve_phase_end_sha(
 
 
 # ---------------------------------------------------------------------------
-# Path Normalization, Status Cleanliness, Diffs & Commit Helper
+# Status Cleanliness, Diffs & Commit Helper
 # ---------------------------------------------------------------------------
-
-
-def _strip_matching_quotes(text: str) -> str:
-    """Strip matching surrounding single/double quotes or backticks."""
-    cleaned = text
-    while len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ("'", '"', "`"):
-        cleaned = cleaned[1:-1]
-    return cleaned
-
-
-def normalize_repo_path(filepath: str) -> str:
-    """Normalize git status/diff file paths while preserving dot-prefixed metadata dirs."""
-    clean = filepath.strip()
-    if " -> " in clean:
-        clean = clean.split(" -> ")[-1].strip()
-    clean = _strip_matching_quotes(clean)
-    clean = clean.replace("\\", "/")
-    while clean.startswith("./"):
-        clean = clean[2:]
-    return clean
 
 
 def is_ephemeral_supervisor_path(
@@ -706,6 +702,7 @@ __all__ = [
     "get_diff_name_only",
     "get_phase_changed_files",
     "git_add_and_commit",
+    "infer_repo_root_from_track",
     "is_ephemeral_supervisor_path",
     "is_supervisor_log_path",
     "normalize_repo_path",

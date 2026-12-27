@@ -35,13 +35,12 @@ from conductor_tools.models import (
 )
 from conductor_tools.parser import (
     EXEMPT_RE,
-    TASK_SHA_BARE_RE,
-    TASK_SHA_RE,
     extract_backtick_spans,
     is_checkpoint_task,
     is_metadata_path,
     is_test_file,
     parse_task_blueprint,
+    strip_task_annotations,
 )
 from conductor_tools.profile import (
     DomainRule,
@@ -50,7 +49,6 @@ from conductor_tools.profile import (
     TypeCheckProfile,
 )
 
-_WHITESPACE_RE = re.compile(r"\s+")
 _BACKTICK_FILE_RE = re.compile(r"^[a-zA-Z0-9_\-/\.]+\.[a-zA-Z0-9]+$")
 _SIBLING_PLAN_RE_TEMPLATE = r"^phase-{phase_num}-task-(\d+)-plan\.md$"
 
@@ -238,15 +236,6 @@ def _should_append_type_check(
 # ---------------------------------------------------------------------------
 
 
-def _default_work_dir(track_dir: Path) -> Path:
-    """Infer repository root from `track_dir` via `conductor/` or `.git` markers, else `track_dir`."""
-    resolved = Path(track_dir).resolve()
-    for directory in (resolved, *resolved.parents):
-        if (directory / "conductor").is_dir() or (directory / ".git").exists():
-            return directory
-    return resolved
-
-
 def collect_phase_checkpoint_context(
     track_plan: TrackPlan,
     phase_num: Optional[int],
@@ -257,7 +246,7 @@ def collect_phase_checkpoint_context(
 ) -> PhaseCheckpointContext:
     """Aggregate git diff scope, sibling plans, idempotent commands, and domain for a checkpoint."""
     prof = profile if profile is not None else RepoProfile()
-    work_dir = Path(cwd) if cwd is not None else _default_work_dir(track_plan.track_dir)
+    work_dir = git_scope.infer_repo_root_from_track(track_plan.track_dir, repo_root=cwd)
 
     phase_info = track_plan.phases.get(phase_num) if phase_num is not None else None
     phase_tasks = phase_info.tasks if phase_info is not None else ()
@@ -410,14 +399,6 @@ def collect_phase_checkpoint_context(
     )
 
 
-def _strip_exempt_and_sha(desc: str) -> str:
-    """Remove `[exempt: ...]` and trailing commit/checkpoint SHA annotations from `desc`."""
-    clean = EXEMPT_RE.sub("", desc).strip()
-    clean = TASK_SHA_RE.sub("", clean).strip()
-    clean = TASK_SHA_BARE_RE.sub("", clean).strip()
-    return _WHITESPACE_RE.sub(" ", clean).strip()
-
-
 def infer_verification_strategy(
     track_plan: TrackPlan,
     phase_num: Optional[int],
@@ -434,7 +415,7 @@ def infer_verification_strategy(
 ) -> VerificationStrategy:
     """Compute a single-pass `VerificationStrategy` driven by `RepoProfile` and `TrackPlan`."""
     prof = profile if profile is not None else RepoProfile()
-    work_dir = Path(cwd) if cwd is not None else _default_work_dir(track_plan.track_dir)
+    work_dir = git_scope.infer_repo_root_from_track(track_plan.track_dir, repo_root=cwd)
     scope = git_scope.derive_scope(track_plan.track_name)
 
     resolved_task = task
@@ -510,7 +491,7 @@ def infer_verification_strategy(
         if not resolved_exempt or resolved_exempt not in prof.exempt:
             raise ConductorError(f"Unknown exempt category {resolved_exempt!r}")
         rule = prof.exempt[resolved_exempt]
-        clean_desc = _strip_exempt_and_sha(resolved_desc)
+        clean_desc = strip_task_annotations(resolved_desc)
         if not clean_desc:
             clean_desc = (
                 f"Execute Phase {phase_num} Task {task_num}"
@@ -645,7 +626,7 @@ def infer_verification_strategy(
         instruction = "- Run targeted verification commands and confirm all checks pass cleanly."
 
     clean_non_exempt_desc = (
-        _strip_exempt_and_sha(resolved_desc) if mode_override is not None else resolved_desc
+        strip_task_annotations(resolved_desc) if mode_override is not None else resolved_desc
     )
     commit_msg = f"{default_verb}({scope}): {clean_non_exempt_desc or fallback_desc}".replace("`", "")
 
