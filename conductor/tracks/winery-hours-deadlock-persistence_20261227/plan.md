@@ -6,16 +6,16 @@
 
 ## Phase 1: Database Schema, JSONB Non-Clobbering & RPC Expansion (Strict TDD)
 
-- [ ] Task: Write failing PostgreSQL RPC integration tests for `opening_hours_status` and JSONB non-clobbering (TDD Red phase)
-    - [ ] Add integration test cases in `lib/services/__tests__/supabase-rpc.integration.test.ts` asserting `bulk_upsert_wineries`:
+- [x] Task: Write failing PostgreSQL RPC integration tests for `opening_hours_status` and JSONB non-clobbering (TDD Red phase) [commit: 2659890]
+    - [x] Add integration test cases in `lib/services/__tests__/supabase-rpc.integration.test.ts` asserting `bulk_upsert_wineries`:
         - Stores `opening_hours_status = 'available'` when valid `opening_hours` (`periods` or `weekday_text`/`weekdayDescriptions`) are provided.
         - Stores `opening_hours_status = 'unlisted'` when `enrichment_tier = 'enriched'`, `opening_hours` is `null`, and status is `'unlisted'`.
         - Transitions `'unlisted'` → `'available'` when valid hours arrive later, AND transitions `'available'` → `'unlisted'` (clearing stale `opening_hours` to SQL `NULL`) when an authoritative `enriched` `'unlisted'` upsert arrives.
         - Never clobbers existing valid `opening_hours`, `opening_hours_status`, `reviews`, `generative_summary`, or `photo_references` when a `basic` upsert sends `"opening_hours": null` (`'null'::jsonb`), `"opening_hours": {}`, or `"reviews": []`.
         - Never stamps `'available'` onto `'null'::jsonb`, `'{}'::jsonb`, or `{ open_now: true }`-only `opening_hours` payloads.
         - Rejects invalid `opening_hours_status` values via `CHECK` constraint.
-    - [ ] Add integration test case asserting `get_winery_details_by_id` returns `opening_hours_status` for authenticated callers while preserving `SECURITY INVOKER` isolation and `service_role`-only execution on `bulk_upsert_wineries`.
-    - [ ] Execute `npm run test:integration:container -- lib/services/__tests__/supabase-rpc.integration.test.ts` and confirm expected test failures (Red).
+    - [x] Add integration test case asserting `get_winery_details_by_id` returns `opening_hours_status` for authenticated callers while preserving `SECURITY INVOKER` isolation and `service_role`-only execution on `bulk_upsert_wineries`.
+    - [x] Execute `npm run test:integration:container -- lib/services/__tests__/supabase-rpc.integration.test.ts` and confirm expected test failures (Red).
 - [ ] Task: Implement expand-and-contract `opening_hours_status` migration and hardened RPC updates (TDD Green phase)
     - [ ] Create local migration `supabase/migrations/20261227180000_add_opening_hours_status.sql` following ADR-0014 and ADR-0007:
         - Add nullable `opening_hours_status text` column (`ADD COLUMN IF NOT EXISTS`).
