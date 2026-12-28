@@ -1698,4 +1698,820 @@ describe('Supabase RPC Integration Tests', () => {
         }
       });
     });
+
+    describe('Operational Hours Status & JSONB Non-Clobbering RPCs', () => {
+      const anonClient = createClient(supabaseUrl, anonKey, {
+        auth: { persistSession: false },
+      });
+
+      type TriStateHoursStatus = 'available' | 'unlisted' | null;
+
+      interface BulkUpsertWineryPayload {
+        google_place_id: string;
+        name: string;
+        address: string;
+        latitude: number;
+        longitude: number;
+        enrichment_tier: 'basic' | 'enriched';
+        last_enriched_at?: string | null;
+        opening_hours?: Record<string, unknown> | null;
+        opening_hours_status?: string | null;
+        reviews?: Array<Record<string, unknown>> | null;
+        generative_summary?: Record<string, unknown> | null;
+        neighborhood_summary?: Record<string, unknown> | null;
+        editorial_summary?: Record<string, unknown> | null;
+        photo_references?: string[] | null;
+        parking_options?: Record<string, unknown> | null;
+        accessibility_flags?: Record<string, unknown> | null;
+        varietals?: Array<Record<string, unknown>> | null;
+      }
+
+      interface PersistedWineryHoursRow {
+        id: number;
+        google_place_id: string;
+        enrichment_tier: string | null;
+        opening_hours: unknown;
+        opening_hours_status: string | null;
+        reviews?: unknown;
+        generative_summary?: unknown;
+        neighborhood_summary?: unknown;
+        editorial_summary?: unknown;
+        photo_references?: unknown;
+        parking_options?: unknown;
+        accessibility_flags?: unknown;
+        varietals?: unknown;
+      }
+
+      interface WineryDetailsByIdRow {
+        id: number;
+        google_place_id: string;
+        opening_hours: unknown;
+        opening_hours_status: string | null;
+        is_favorite: boolean;
+        on_wishlist: boolean;
+        user_visited: boolean;
+        visits: unknown;
+      }
+
+      function isRecord(value: unknown): value is Record<string, unknown> {
+        return typeof value === 'object' && value !== null && !Array.isArray(value);
+      }
+
+      function isPersistedWineryHoursRow(value: unknown): value is PersistedWineryHoursRow {
+        if (!isRecord(value)) {
+          return false;
+        }
+        return (
+          typeof value.id === 'number' &&
+          typeof value.google_place_id === 'string' &&
+          (value.enrichment_tier === null || typeof value.enrichment_tier === 'string') &&
+          'opening_hours' in value &&
+          (value.opening_hours_status === null || typeof value.opening_hours_status === 'string')
+        );
+      }
+
+      function isWineryDetailsByIdRow(value: unknown): value is WineryDetailsByIdRow {
+        if (!isRecord(value)) {
+          return false;
+        }
+        return (
+          typeof value.id === 'number' &&
+          typeof value.google_place_id === 'string' &&
+          'opening_hours' in value &&
+          'opening_hours_status' in value &&
+          (value.opening_hours_status === null || typeof value.opening_hours_status === 'string') &&
+          typeof value.is_favorite === 'boolean' &&
+          typeof value.on_wishlist === 'boolean' &&
+          typeof value.user_visited === 'boolean' &&
+          'visits' in value
+        );
+      }
+
+      function registerPlaceId(prefix: string): string {
+        const placeId = `${prefix}-${crypto.randomUUID()}`;
+        createdWineryIds.push(placeId);
+        return placeId;
+      }
+
+      function buildBaseWineryPayload(
+        placeId: string,
+        overrides?: Partial<BulkUpsertWineryPayload>
+      ): BulkUpsertWineryPayload {
+        return {
+          google_place_id: placeId,
+          name: 'Operational Hours Test Winery',
+          address: '100 Seneca Lake Rd',
+          latitude: 42.68,
+          longitude: -76.89,
+          enrichment_tier: 'basic',
+          ...overrides,
+        };
+      }
+
+      it('stores opening_hours_status = available for all valid opening_hours structures', async () => {
+        const idPeriods = registerPlaceId('hours-periods');
+        const idWeekdayText = registerPlaceId('hours-weekday-text');
+        const idWeekdayDescriptions = registerPlaceId('hours-weekday-desc');
+
+        const periodsSchedule: Record<string, unknown> = {
+          periods: [{ open: { day: 0, hour: 0, minute: 0 } }],
+        };
+        const weekdayTextSchedule: Record<string, unknown> = {
+          weekday_text: ['Monday: 10:00 AM – 5:00 PM'],
+        };
+        const weekdayDescriptionsSchedule: Record<string, unknown> = {
+          weekdayDescriptions: ['Monday: 10:00 AM – 5:00 PM'],
+        };
+
+        const payload: BulkUpsertWineryPayload[] = [
+          buildBaseWineryPayload(idPeriods, {
+            enrichment_tier: 'enriched',
+            opening_hours: periodsSchedule,
+            opening_hours_status: 'available',
+          }),
+          buildBaseWineryPayload(idWeekdayText, {
+            enrichment_tier: 'enriched',
+            opening_hours: weekdayTextSchedule,
+            opening_hours_status: null,
+          }),
+          buildBaseWineryPayload(idWeekdayDescriptions, {
+            enrichment_tier: 'enriched',
+            opening_hours: weekdayDescriptionsSchedule,
+            opening_hours_status: 'available',
+          }),
+        ];
+
+        const { error: upsertError } = await adminClient.rpc('bulk_upsert_wineries', {
+          p_wineries_data: payload,
+        });
+        expect(upsertError).toBeNull();
+
+        const { data, error } = await adminClient
+          .from('wineries')
+          .select('id, google_place_id, enrichment_tier, opening_hours, opening_hours_status')
+          .in('google_place_id', [idPeriods, idWeekdayText, idWeekdayDescriptions]);
+
+        expect(error).toBeNull();
+        expect(Array.isArray(data)).toBe(true);
+        const rows = Array.isArray(data) ? data : [];
+        expect(rows).toHaveLength(3);
+
+        const byPlaceId = new Map<string, PersistedWineryHoursRow>();
+        for (const rawRow of rows) {
+          expect(isPersistedWineryHoursRow(rawRow)).toBe(true);
+          if (isPersistedWineryHoursRow(rawRow)) {
+            byPlaceId.set(rawRow.google_place_id, rawRow);
+          }
+        }
+
+        expect(byPlaceId.get(idPeriods)?.opening_hours_status).toBe('available');
+        expect(byPlaceId.get(idPeriods)?.opening_hours).toEqual(periodsSchedule);
+
+        expect(byPlaceId.get(idWeekdayText)?.opening_hours_status).toBe('available');
+        expect(byPlaceId.get(idWeekdayText)?.opening_hours).toEqual(weekdayTextSchedule);
+
+        expect(byPlaceId.get(idWeekdayDescriptions)?.opening_hours_status).toBe('available');
+        expect(byPlaceId.get(idWeekdayDescriptions)?.opening_hours).toEqual(weekdayDescriptionsSchedule);
+      });
+
+      it('stores opening_hours_status = unlisted and SQL NULL opening_hours for authoritative enriched unlisted payloads', async () => {
+        const placeId = registerPlaceId('hours-unlisted');
+
+        const { error: upsertError } = await adminClient.rpc('bulk_upsert_wineries', {
+          p_wineries_data: [
+            buildBaseWineryPayload(placeId, {
+              enrichment_tier: 'enriched',
+              last_enriched_at: new Date().toISOString(),
+              opening_hours: null,
+              opening_hours_status: 'unlisted',
+            }),
+          ],
+        });
+        expect(upsertError).toBeNull();
+
+        const { data, error } = await adminClient
+          .from('wineries')
+          .select('id, google_place_id, enrichment_tier, opening_hours, opening_hours_status')
+          .eq('google_place_id', placeId)
+          .is('opening_hours', null)
+          .maybeSingle();
+
+        expect(error).toBeNull();
+        expect(data).not.toBeNull();
+        expect(isPersistedWineryHoursRow(data)).toBe(true);
+        if (isPersistedWineryHoursRow(data)) {
+          expect(data.opening_hours).toBeNull();
+          expect(data.opening_hours_status).toBe('unlisted');
+        }
+      });
+
+      it('transitions opening_hours_status bidirectionally between unlisted and available while clearing stale hours to SQL NULL', async () => {
+        const placeId = registerPlaceId('hours-bidirectional');
+        const validSchedule: Record<string, unknown> = {
+          periods: [
+            {
+              open: { day: 5, hour: 11, minute: 0 },
+              close: { day: 5, hour: 18, minute: 0 },
+            },
+          ],
+          weekdayDescriptions: ['Friday: 11:00 AM – 6:00 PM'],
+        };
+
+        // Step 1: Seed 'unlisted'
+        const { error: seedError } = await adminClient.rpc('bulk_upsert_wineries', {
+          p_wineries_data: [
+            buildBaseWineryPayload(placeId, {
+              enrichment_tier: 'enriched',
+              last_enriched_at: new Date().toISOString(),
+              opening_hours: null,
+              opening_hours_status: 'unlisted',
+            }),
+          ],
+        });
+        expect(seedError).toBeNull();
+
+        const { data: step1Row, error: step1Error } = await adminClient
+          .from('wineries')
+          .select('id, google_place_id, enrichment_tier, opening_hours, opening_hours_status')
+          .eq('google_place_id', placeId)
+          .is('opening_hours', null)
+          .maybeSingle();
+        expect(step1Error).toBeNull();
+        expect(isPersistedWineryHoursRow(step1Row)).toBe(true);
+        if (isPersistedWineryHoursRow(step1Row)) {
+          expect(step1Row.opening_hours).toBeNull();
+          expect(step1Row.opening_hours_status).toBe('unlisted');
+        }
+
+        // Step 2: Transition 'unlisted' -> 'available'
+        const { error: availableError } = await adminClient.rpc('bulk_upsert_wineries', {
+          p_wineries_data: [
+            buildBaseWineryPayload(placeId, {
+              enrichment_tier: 'enriched',
+              opening_hours: validSchedule,
+              opening_hours_status: 'available',
+            }),
+          ],
+        });
+        expect(availableError).toBeNull();
+
+        const { data: step2Row, error: step2Error } = await adminClient
+          .from('wineries')
+          .select('id, google_place_id, enrichment_tier, opening_hours, opening_hours_status')
+          .eq('google_place_id', placeId)
+          .maybeSingle();
+        expect(step2Error).toBeNull();
+        expect(isPersistedWineryHoursRow(step2Row)).toBe(true);
+        if (isPersistedWineryHoursRow(step2Row)) {
+          expect(step2Row.opening_hours_status).toBe('available');
+          expect(step2Row.opening_hours).toEqual(validSchedule);
+        }
+
+        // Step 3: Transition 'available' -> 'unlisted' (actively clearing stale hours to SQL NULL)
+        const { error: unlistedError } = await adminClient.rpc('bulk_upsert_wineries', {
+          p_wineries_data: [
+            buildBaseWineryPayload(placeId, {
+              enrichment_tier: 'enriched',
+              opening_hours: null,
+              opening_hours_status: 'unlisted',
+            }),
+          ],
+        });
+        expect(unlistedError).toBeNull();
+
+        const { data: step3Row, error: step3Error } = await adminClient
+          .from('wineries')
+          .select('id, google_place_id, enrichment_tier, opening_hours, opening_hours_status')
+          .eq('google_place_id', placeId)
+          .is('opening_hours', null)
+          .maybeSingle();
+        expect(step3Error).toBeNull();
+        expect(step3Row).not.toBeNull();
+        expect(isPersistedWineryHoursRow(step3Row)).toBe(true);
+        if (isPersistedWineryHoursRow(step3Row)) {
+          expect(step3Row.opening_hours).toBeNull();
+          expect(step3Row.opening_hours_status).toBe('unlisted');
+        }
+      });
+
+      it('does not clobber enriched JSONB fields on basic upserts and persists enriched zero-review arrays', async () => {
+        // Sub-scenario 4A: Enriched 'available' winery vs basic clobber payloads
+        const enrichedPlaceId = registerPlaceId('hours-nonclobber-enriched');
+        const openingHours: Record<string, unknown> = {
+          periods: [
+            {
+              open: { day: 6, hour: 10, minute: 0 },
+              close: { day: 6, hour: 17, minute: 0 },
+            },
+          ],
+          weekdayDescriptions: ['Saturday: 10:00 AM – 5:00 PM'],
+        };
+        const reviews: Array<Record<string, unknown>> = [
+          {
+            author_name: 'Alice',
+            rating: 5,
+            text: 'Great dry Riesling',
+            time: 1700000000,
+          },
+        ];
+        const generativeSummary: Record<string, unknown> = {
+          overview: { text: 'Lakeside estate.' },
+        };
+        const neighborhoodSummary: Record<string, unknown> = {
+          overview: { text: 'Seneca Lake.' },
+        };
+        const editorialSummary: Record<string, unknown> = {
+          overview: { text: 'Historic tasting room.' },
+        };
+        const photoReferences: string[] = ['places/test/photos/1'];
+        const parkingOptions: Record<string, unknown> = { freeParkingLot: true };
+        const accessibilityFlags: Record<string, unknown> = {
+          wheelchairAccessibleEntrance: true,
+        };
+        const varietals: Array<Record<string, unknown>> = [{ name: 'Riesling' }];
+
+        const { error: seedError } = await adminClient.rpc('bulk_upsert_wineries', {
+          p_wineries_data: [
+            buildBaseWineryPayload(enrichedPlaceId, {
+              enrichment_tier: 'enriched',
+              last_enriched_at: new Date().toISOString(),
+              opening_hours: openingHours,
+              opening_hours_status: 'available',
+              reviews,
+              generative_summary: generativeSummary,
+              neighborhood_summary: neighborhoodSummary,
+              editorial_summary: editorialSummary,
+              photo_references: photoReferences,
+              parking_options: parkingOptions,
+              accessibility_flags: accessibilityFlags,
+              varietals,
+            }),
+          ],
+        });
+        expect(seedError).toBeNull();
+
+        // Basic upsert #1 sending nulls and empty reviews array
+        const { error: basic1Error } = await adminClient.rpc('bulk_upsert_wineries', {
+          p_wineries_data: [
+            buildBaseWineryPayload(enrichedPlaceId, {
+              enrichment_tier: 'basic',
+              opening_hours: null,
+              opening_hours_status: null,
+              reviews: [],
+              generative_summary: null,
+              neighborhood_summary: null,
+              editorial_summary: null,
+              photo_references: null,
+              parking_options: null,
+              accessibility_flags: null,
+              varietals: null,
+            }),
+          ],
+        });
+        expect(basic1Error).toBeNull();
+
+        const { data: afterBasic1, error: afterBasic1Error } = await adminClient
+          .from('wineries')
+          .select(
+            'id, google_place_id, enrichment_tier, opening_hours, opening_hours_status, reviews, generative_summary, neighborhood_summary, editorial_summary, photo_references, parking_options, accessibility_flags, varietals'
+          )
+          .eq('google_place_id', enrichedPlaceId)
+          .maybeSingle();
+
+        expect(afterBasic1Error).toBeNull();
+        expect(isPersistedWineryHoursRow(afterBasic1)).toBe(true);
+        if (isPersistedWineryHoursRow(afterBasic1)) {
+          expect(afterBasic1.enrichment_tier).toBe('enriched');
+          expect(afterBasic1.opening_hours).toEqual(openingHours);
+          expect(afterBasic1.opening_hours_status).toBe('available');
+          expect(afterBasic1.reviews).toEqual(reviews);
+          expect(afterBasic1.generative_summary).toEqual(generativeSummary);
+          expect(afterBasic1.neighborhood_summary).toEqual(neighborhoodSummary);
+          expect(afterBasic1.editorial_summary).toEqual(editorialSummary);
+          expect(afterBasic1.photo_references).toEqual(photoReferences);
+          expect(afterBasic1.parking_options).toEqual(parkingOptions);
+          expect(afterBasic1.accessibility_flags).toEqual(accessibilityFlags);
+          expect(afterBasic1.varietals).toEqual(varietals);
+        }
+
+        // Basic upsert #2 sending empty object opening_hours and empty reviews array
+        const { error: basic2Error } = await adminClient.rpc('bulk_upsert_wineries', {
+          p_wineries_data: [
+            buildBaseWineryPayload(enrichedPlaceId, {
+              enrichment_tier: 'basic',
+              opening_hours: {},
+              opening_hours_status: null,
+              reviews: [],
+            }),
+          ],
+        });
+        expect(basic2Error).toBeNull();
+
+        const { data: afterBasic2, error: afterBasic2Error } = await adminClient
+          .from('wineries')
+          .select('id, google_place_id, enrichment_tier, opening_hours, opening_hours_status, reviews')
+          .eq('google_place_id', enrichedPlaceId)
+          .maybeSingle();
+
+        expect(afterBasic2Error).toBeNull();
+        expect(isPersistedWineryHoursRow(afterBasic2)).toBe(true);
+        if (isPersistedWineryHoursRow(afterBasic2)) {
+          expect(afterBasic2.opening_hours).toEqual(openingHours);
+          expect(afterBasic2.opening_hours_status).toBe('available');
+          expect(afterBasic2.reviews).toEqual(reviews);
+        }
+
+        // Sub-scenario 4B: Enriched 'unlisted' + zero-review winery vs basic upsert
+        const unlistedPlaceId = registerPlaceId('hours-nonclobber-unlisted');
+        const { error: seedUnlistedError } = await adminClient.rpc('bulk_upsert_wineries', {
+          p_wineries_data: [
+            buildBaseWineryPayload(unlistedPlaceId, {
+              enrichment_tier: 'enriched',
+              opening_hours: null,
+              opening_hours_status: 'unlisted',
+              reviews: [],
+            }),
+          ],
+        });
+        expect(seedUnlistedError).toBeNull();
+
+        const { data: unlistedSeeded, error: unlistedSeededError } = await adminClient
+          .from('wineries')
+          .select('id, google_place_id, enrichment_tier, opening_hours, opening_hours_status, reviews')
+          .eq('google_place_id', unlistedPlaceId)
+          .is('opening_hours', null)
+          .maybeSingle();
+
+        expect(unlistedSeededError).toBeNull();
+        expect(isPersistedWineryHoursRow(unlistedSeeded)).toBe(true);
+        if (isPersistedWineryHoursRow(unlistedSeeded)) {
+          expect(unlistedSeeded.opening_hours).toBeNull();
+          expect(unlistedSeeded.opening_hours_status).toBe('unlisted');
+          expect(unlistedSeeded.reviews).toEqual([]);
+        }
+
+        const { error: basicUnlistedError } = await adminClient.rpc('bulk_upsert_wineries', {
+          p_wineries_data: [
+            buildBaseWineryPayload(unlistedPlaceId, {
+              enrichment_tier: 'basic',
+              opening_hours: null,
+              opening_hours_status: null,
+              reviews: [],
+            }),
+          ],
+        });
+        expect(basicUnlistedError).toBeNull();
+
+        const { data: unlistedAfterBasic, error: unlistedAfterBasicError } = await adminClient
+          .from('wineries')
+          .select('id, google_place_id, enrichment_tier, opening_hours, opening_hours_status, reviews')
+          .eq('google_place_id', unlistedPlaceId)
+          .is('opening_hours', null)
+          .maybeSingle();
+
+        expect(unlistedAfterBasicError).toBeNull();
+        expect(isPersistedWineryHoursRow(unlistedAfterBasic)).toBe(true);
+        if (isPersistedWineryHoursRow(unlistedAfterBasic)) {
+          expect(unlistedAfterBasic.opening_hours).toBeNull();
+          expect(unlistedAfterBasic.opening_hours_status).toBe('unlisted');
+          expect(unlistedAfterBasic.reviews).toEqual([]);
+        }
+      });
+
+      it('normalizes invalid or empty opening_hours payloads to SQL NULL without stamping available', async () => {
+        const idNull = registerPlaceId('hours-invalid-null');
+        const idEmptyObj = registerPlaceId('hours-invalid-empty');
+        const idOpenNowOnly = registerPlaceId('hours-invalid-open-now');
+        const idAdversarial = registerPlaceId('hours-invalid-adversarial');
+
+        const { error: upsertError } = await adminClient.rpc('bulk_upsert_wineries', {
+          p_wineries_data: [
+            buildBaseWineryPayload(idNull, {
+              enrichment_tier: 'basic',
+              opening_hours: null,
+              opening_hours_status: null,
+            }),
+            buildBaseWineryPayload(idEmptyObj, {
+              enrichment_tier: 'basic',
+              opening_hours: {},
+              opening_hours_status: null,
+            }),
+            buildBaseWineryPayload(idOpenNowOnly, {
+              enrichment_tier: 'basic',
+              opening_hours: { open_now: true },
+              opening_hours_status: null,
+            }),
+            buildBaseWineryPayload(idAdversarial, {
+              enrichment_tier: 'enriched',
+              opening_hours: {
+                open_now: true,
+                periods: [],
+                weekday_text: [],
+                weekdayDescriptions: [],
+              },
+              opening_hours_status: 'available',
+            }),
+          ],
+        });
+        expect(upsertError).toBeNull();
+
+        for (const placeId of [idNull, idEmptyObj, idOpenNowOnly, idAdversarial]) {
+          const { data, error } = await adminClient
+            .from('wineries')
+            .select('id, google_place_id, enrichment_tier, opening_hours, opening_hours_status')
+            .eq('google_place_id', placeId)
+            .is('opening_hours', null)
+            .maybeSingle();
+
+          expect(error).toBeNull();
+          expect(data).not.toBeNull();
+          expect(isPersistedWineryHoursRow(data)).toBe(true);
+          if (isPersistedWineryHoursRow(data)) {
+            expect(data.opening_hours).toBeNull();
+            expect(data.opening_hours_status).toBeNull();
+          }
+        }
+      });
+
+      it('rejects invalid opening_hours_status values via CHECK constraint (23514)', async () => {
+        // Sub-check 6A: Direct INSERT
+        const badInsertId = registerPlaceId('hours-bad-insert');
+        const { error: badInsertError } = await adminClient.from('wineries').insert({
+          google_place_id: badInsertId,
+          name: 'Bad Status Insert',
+          address: '1 Bad Way',
+          latitude: 42.5,
+          longitude: -76.9,
+          opening_hours_status: 'unknown',
+        });
+        expect(badInsertError).not.toBeNull();
+        expect(badInsertError?.code).toBe('23514');
+
+        const { data: badInsertRow } = await adminClient
+          .from('wineries')
+          .select('id')
+          .eq('google_place_id', badInsertId)
+          .maybeSingle();
+        expect(badInsertRow).toBeNull();
+
+        // Sub-check 6B: Direct UPDATE
+        const validUpdateId = registerPlaceId('hours-bad-update');
+        const { error: validInsertError } = await adminClient.from('wineries').insert({
+          google_place_id: validUpdateId,
+          name: 'Valid Status Winery',
+          address: '2 Valid Way',
+          latitude: 42.5,
+          longitude: -76.9,
+        });
+        expect(validInsertError).toBeNull();
+
+        const { error: badUpdateError } = await adminClient
+          .from('wineries')
+          .update({ opening_hours_status: 'broken' })
+          .eq('google_place_id', validUpdateId);
+        expect(badUpdateError).not.toBeNull();
+        expect(badUpdateError?.code).toBe('23514');
+
+        // Sub-check 6C: bulk_upsert_wineries RPC
+        const badRpcId = registerPlaceId('hours-bad-rpc');
+        const { error: badRpcError } = await adminClient.rpc('bulk_upsert_wineries', {
+          p_wineries_data: [
+            buildBaseWineryPayload(badRpcId, {
+              enrichment_tier: 'enriched',
+              opening_hours: null,
+              opening_hours_status: 'invalid_state',
+            }),
+          ],
+        });
+        expect(badRpcError).not.toBeNull();
+        expect(badRpcError?.code).toBe('23514');
+
+        const { data: badRpcRow } = await adminClient
+          .from('wineries')
+          .select('id')
+          .eq('google_place_id', badRpcId)
+          .maybeSingle();
+        expect(badRpcRow).toBeNull();
+      });
+
+      it('returns opening_hours_status from get_winery_details_by_id while preserving SECURITY INVOKER isolation and service_role-only bulk_upsert_wineries', async () => {
+        const availPlaceId = registerPlaceId('details-avail');
+        const unlistedPlaceId = registerPlaceId('details-unlisted');
+        const basicPlaceId = registerPlaceId('details-basic');
+        const availSchedule: Record<string, unknown> = {
+          periods: [
+            {
+              open: { day: 3, hour: 10, minute: 0 },
+              close: { day: 3, hour: 17, minute: 0 },
+            },
+          ],
+          weekdayDescriptions: ['Wednesday: 10:00 AM – 5:00 PM'],
+        };
+
+        const { error: seedError } = await adminClient.rpc('bulk_upsert_wineries', {
+          p_wineries_data: [
+            buildBaseWineryPayload(availPlaceId, {
+              enrichment_tier: 'enriched',
+              opening_hours: availSchedule,
+              opening_hours_status: 'available',
+            }),
+            buildBaseWineryPayload(unlistedPlaceId, {
+              enrichment_tier: 'enriched',
+              opening_hours: null,
+              opening_hours_status: 'unlisted',
+            }),
+            buildBaseWineryPayload(basicPlaceId, {
+              enrichment_tier: 'basic',
+              opening_hours: null,
+              opening_hours_status: null,
+            }),
+          ],
+        });
+        expect(seedError).toBeNull();
+
+        const { data: seededRows, error: fetchIdsError } = await adminClient
+          .from('wineries')
+          .select('id, google_place_id, enrichment_tier, opening_hours, opening_hours_status')
+          .in('google_place_id', [availPlaceId, unlistedPlaceId, basicPlaceId]);
+        expect(fetchIdsError).toBeNull();
+
+        const idByPlace = new Map<string, number>();
+        for (const rawRow of Array.isArray(seededRows) ? seededRows : []) {
+          expect(isPersistedWineryHoursRow(rawRow)).toBe(true);
+          if (isPersistedWineryHoursRow(rawRow)) {
+            idByPlace.set(rawRow.google_place_id, rawRow.id);
+          }
+        }
+
+        const availWineryId = idByPlace.get(availPlaceId);
+        const unlistedWineryId = idByPlace.get(unlistedPlaceId);
+        const basicWineryId = idByPlace.get(basicPlaceId);
+        expect(typeof availWineryId).toBe('number');
+        expect(typeof unlistedWineryId).toBe('number');
+        expect(typeof basicWineryId).toBe('number');
+        if (
+          availWineryId === undefined ||
+          unlistedWineryId === undefined ||
+          basicWineryId === undefined
+        ) {
+          return;
+        }
+
+        // Sub-check 7A: Authenticated tri-state projection
+        const projectionCases: Array<{
+          wineryId: number;
+          expectedStatus: TriStateHoursStatus;
+          expectedHours: Record<string, unknown> | null;
+        }> = [
+          {
+            wineryId: availWineryId,
+            expectedStatus: 'available',
+            expectedHours: availSchedule,
+          },
+          {
+            wineryId: unlistedWineryId,
+            expectedStatus: 'unlisted',
+            expectedHours: null,
+          },
+          {
+            wineryId: basicWineryId,
+            expectedStatus: null,
+            expectedHours: null,
+          },
+        ];
+
+        for (const testCase of projectionCases) {
+          const { data: detailData, error: detailError } = await user1.client.rpc(
+            'get_winery_details_by_id',
+            { p_winery_id: testCase.wineryId }
+          );
+          expect(detailError).toBeNull();
+          expect(Array.isArray(detailData)).toBe(true);
+          const rows = Array.isArray(detailData) ? detailData : [];
+          expect(rows).toHaveLength(1);
+          expect(isWineryDetailsByIdRow(rows[0])).toBe(true);
+          if (isWineryDetailsByIdRow(rows[0])) {
+            expect(rows[0].opening_hours_status).toBe(testCase.expectedStatus);
+            expect(rows[0].opening_hours).toEqual(testCase.expectedHours);
+          }
+        }
+
+        // Sub-check 7B: SECURITY INVOKER isolation & anon denial on get_winery_details_by_id
+        const { error: anonDetailsError } = await anonClient.rpc('get_winery_details_by_id', {
+          p_winery_id: availWineryId,
+        });
+        expect(anonDetailsError).not.toBeNull();
+        expect(anonDetailsError?.code).toBe('42501');
+
+        let seededVisitId: number | null = null;
+        try {
+          const { data: seededVisit, error: visitSeedError } = await adminClient
+            .from('visits')
+            .insert({
+              user_id: user2.id,
+              winery_id: availWineryId,
+              visit_date: getTodayLocal(),
+              rating: 5,
+              user_review: 'Private note',
+              is_private: true,
+            })
+            .select('id')
+            .single();
+          expect(visitSeedError).toBeNull();
+          if (isRecord(seededVisit) && typeof seededVisit.id === 'number') {
+            seededVisitId = seededVisit.id;
+          }
+
+          const { error: favSeedError } = await adminClient.from('favorites').insert({
+            user_id: user2.id,
+            winery_id: availWineryId,
+          });
+          expect(favSeedError).toBeNull();
+
+          const { error: wishSeedError } = await adminClient.from('wishlist').insert({
+            user_id: user2.id,
+            winery_id: availWineryId,
+          });
+          expect(wishSeedError).toBeNull();
+
+          const { data: user1Details, error: user1DetailsError } = await user1.client.rpc(
+            'get_winery_details_by_id',
+            { p_winery_id: availWineryId }
+          );
+          expect(user1DetailsError).toBeNull();
+          const user1Rows = Array.isArray(user1Details) ? user1Details : [];
+          expect(user1Rows).toHaveLength(1);
+          expect(isWineryDetailsByIdRow(user1Rows[0])).toBe(true);
+          if (isWineryDetailsByIdRow(user1Rows[0])) {
+            expect(user1Rows[0].opening_hours_status).toBe('available');
+            expect(user1Rows[0].is_favorite).toBe(false);
+            expect(user1Rows[0].on_wishlist).toBe(false);
+            expect(user1Rows[0].user_visited).toBe(false);
+            expect(user1Rows[0].visits).toEqual([]);
+          }
+
+          const { data: user2Details, error: user2DetailsError } = await user2.client.rpc(
+            'get_winery_details_by_id',
+            { p_winery_id: availWineryId }
+          );
+          expect(user2DetailsError).toBeNull();
+          const user2Rows = Array.isArray(user2Details) ? user2Details : [];
+          expect(user2Rows).toHaveLength(1);
+          expect(isWineryDetailsByIdRow(user2Rows[0])).toBe(true);
+          if (isWineryDetailsByIdRow(user2Rows[0])) {
+            expect(user2Rows[0].opening_hours_status).toBe('available');
+            expect(user2Rows[0].is_favorite).toBe(true);
+            expect(user2Rows[0].on_wishlist).toBe(true);
+            expect(user2Rows[0].user_visited).toBe(true);
+            expect(Array.isArray(user2Rows[0].visits)).toBe(true);
+            expect(user2Rows[0].visits).toHaveLength(1);
+          }
+        } finally {
+          if (seededVisitId !== null) {
+            await adminClient
+              .from('activity_ledger')
+              .delete()
+              .eq('object_id', String(seededVisitId));
+            await adminClient.from('visits').delete().eq('id', seededVisitId);
+          }
+          await adminClient
+            .from('favorites')
+            .delete()
+            .eq('user_id', user2.id)
+            .eq('winery_id', availWineryId);
+          await adminClient
+            .from('wishlist')
+            .delete()
+            .eq('user_id', user2.id)
+            .eq('winery_id', availWineryId);
+        }
+
+        // Sub-check 7C: service_role-only execution guard on bulk_upsert_wineries
+        const privPlaceId = registerPlaceId('hours-priv-check');
+        const privPayload: BulkUpsertWineryPayload[] = [
+          buildBaseWineryPayload(privPlaceId, {
+            enrichment_tier: 'enriched',
+            opening_hours: availSchedule,
+            opening_hours_status: 'available',
+          }),
+        ];
+
+        const { error: anonBulkError } = await anonClient.rpc('bulk_upsert_wineries', {
+          p_wineries_data: privPayload,
+        });
+        expect(anonBulkError).not.toBeNull();
+        expect(anonBulkError?.code).toBe('42501');
+
+        const { error: authBulkError } = await user1.client.rpc('bulk_upsert_wineries', {
+          p_wineries_data: privPayload,
+        });
+        expect(authBulkError).not.toBeNull();
+        expect(authBulkError?.code).toBe('42501');
+
+        const { error: serviceBulkError } = await adminClient.rpc('bulk_upsert_wineries', {
+          p_wineries_data: privPayload,
+        });
+        expect(serviceBulkError).toBeNull();
+      });
+    });
 });
