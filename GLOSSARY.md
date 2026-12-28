@@ -95,7 +95,7 @@ An external location candidate retrieved from Google Places before or during cat
 _Avoid_: Venue, POI, spot
 
 **Enrichment**:
-Cached, supplementary winery metadata—such as varietals, vibe tags, AI summaries, and accessibility—retrieved from external services and refreshed periodically.
+Cached, supplementary winery metadata—such as varietals, vibe tags, AI summaries, and accessibility—retrieved from external services and refreshed periodically. Invariant: Factual Google Places attributes (including Operational Hours) persist and return synchronously while AI summarization refreshes asynchronously without blocking Operational Hours display.
 _Avoid_: Augmentation, scraping, scraping cache
 
 **Enrichment Tier**:
@@ -118,8 +118,12 @@ _Avoid_: Amenity, feature, label, category
 The structured weekly schedule of open and close periods and weekday descriptions associated with a Winery.
 _Avoid_: Operating hours, business hours, schedule
 
+**Operational Hours Status**:
+The tri-state resolution status of a Winery's Operational Hours: `'available'` (valid structured `periods` or `weekday_text`/`weekdayDescriptions` persisted), `'unlisted'` (an authoritative enriched Google Places fetch confirmed no schedule is listed), or `null` (un-enriched or legacy missing record eligible for lazy auto-healing). Invariant: `basic` searches never stamp `'unlisted'` and never clobber existing Operational Hours; an authoritative `enriched` `'unlisted'` response clears stale Operational Hours to `null`.
+_Avoid_: Hours flag, schedule state, missing hours sentinel
+
 **Operational Status**:
-The real-time determination (Open, Closed, or Hours Unavailable) of whether a Winery is currently admitting visitors based on its Operational Hours.
+The real-time determination (Open, Closed, or Hours Unavailable) of whether a Winery is currently admitting visitors based on its Operational Hours. Invariant: Indeterminate or `'unlisted'` Operational Hours must display `"Hours Unavailable"` and must never be coerced to `"Closed"`.
 _Avoid_: Open/closed tag, business state, venue status
 
 ## Client Environment
