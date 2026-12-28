@@ -16,18 +16,18 @@
         - Rejects invalid `opening_hours_status` values via `CHECK` constraint.
     - [x] Add integration test case asserting `get_winery_details_by_id` returns `opening_hours_status` for authenticated callers while preserving `SECURITY INVOKER` isolation and `service_role`-only execution on `bulk_upsert_wineries`.
     - [x] Execute `npm run test:integration:container -- lib/services/__tests__/supabase-rpc.integration.test.ts` and confirm expected test failures (Red).
-- [ ] Task: Implement expand-and-contract `opening_hours_status` migration and hardened RPC updates (TDD Green phase)
-    - [ ] Create local migration `supabase/migrations/20261227180000_add_opening_hours_status.sql` following ADR-0014 and ADR-0007:
+- [x] Task: Implement expand-and-contract `opening_hours_status` migration and hardened RPC updates (TDD Green phase) [commit: 20b0abf]
+    - [x] Create local migration `supabase/migrations/20261227180000_add_opening_hours_status.sql` following ADR-0014 and ADR-0007:
         - Add nullable `opening_hours_status text` column (`ADD COLUMN IF NOT EXISTS`).
         - Include preceding idempotent data-reconciliation `UPDATE` statements normalizing existing `'null'::jsonb` / `'{}'::jsonb` / invalid `opening_hours` rows to SQL `NULL` and any invalid `opening_hours_status` values to `NULL` without mutating valid rows.
         - Add idempotent `DO $$ ... pg_constraint ...` `CHECK` constraint (`opening_hours_status IS NULL OR opening_hours_status IN ('available', 'unlisted')`).
-    - [ ] Update `public.bulk_upsert_wineries(jsonb[])` preserving `SECURITY DEFINER`, `SET search_path TO 'public', 'auth', 'pg_temp'`, and explicit `REVOKE ALL ... FROM PUBLIC, anon, authenticated; GRANT EXECUTE ... TO service_role;`:
+    - [x] Update `public.bulk_upsert_wineries(jsonb[])` preserving `SECURITY DEFINER`, `SET search_path TO 'public', 'auth', 'pg_temp'`, and explicit `REVOKE ALL ... FROM PUBLIC, anon, authenticated; GRANT EXECUTE ... TO service_role;`:
         - Strip `'null'::jsonb` to SQL `NULL` on extract across all JSONB columns.
         - Validate `opening_hours` as a JSON object with non-empty `periods`, `weekday_text`, or `weekdayDescriptions` before storing and stamping `'available'`.
         - Clear stale `opening_hours` to `NULL` and set `'unlisted'` on authoritative `enriched` `'unlisted'` upserts; preserve existing hours/status on `basic` upserts.
         - Guard `reviews` so basic-tier empty `'[]'::jsonb` never clobbers existing reviews while `enriched` empty `'[]'::jsonb` is allowed.
-    - [ ] Update `public.get_winery_details_by_id(integer)` preserving `SECURITY INVOKER`, `SET search_path TO 'public', 'pg_temp'`, and explicit `REVOKE ALL ... FROM PUBLIC, anon; GRANT EXECUTE ... TO authenticated, service_role;` to project `w.opening_hours_status` in `RETURNS TABLE` and `SELECT`.
-    - [ ] Run `npm run db:lint:migrations`, `npm run db:verify-migrations`, `npm run db:verify-advisor`, `npm run db:reset`, and `npm run test:integration:container -- lib/services/__tests__/supabase-rpc.integration.test.ts` and confirm all checks pass (Green).
+    - [x] Update `public.get_winery_details_by_id(integer)` preserving `SECURITY INVOKER`, `SET search_path TO 'public', 'pg_temp'`, and explicit `REVOKE ALL ... FROM PUBLIC, anon; GRANT EXECUTE ... TO authenticated, service_role;` to project `w.opening_hours_status` in `RETURNS TABLE` and `SELECT`.
+    - [x] Run `npm run db:lint:migrations`, `npm run db:verify-migrations`, `npm run db:verify-advisor`, `npm run db:reset`, and `npm run test:integration:container -- lib/services/__tests__/supabase-rpc.integration.test.ts` and confirm all checks pass (Green).
 - [ ] Task: Regenerate Supabase database types and expand domain TypeScript interfaces [exempt: types]
     - [ ] Run `npm run db:gen-types` to update `lib/database.types.ts` with `opening_hours_status`.
     - [ ] Export `OpeningHoursStatus = 'available' | 'unlisted'` in `lib/types.ts` and add `opening_hours_status?: OpeningHoursStatus | null` to `Winery` and `WineryDetailsRpc`.
