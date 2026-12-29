@@ -47,11 +47,11 @@
         - **(b) Missing `generative_summary`:** Persists Google Places data immediately (`opening_hours` / `opening_hours_status`, `last_enriched_at: null`) and returns HTTP `200` with `ai_enrichment_pending: true` before a deferred Gemini promise resolves; background `waitUntil` writes `generative_summary`, `vibe_tags`, `varietals`, and `last_enriched_at` via a targeted `UPDATE` on success, and leaves `last_enriched_at: null` without fallback boilerplate on failure.
         - **(c) Stale (>30d) refresh with existing valid `generative_summary`:** Persists fresh Places data immediately preserving existing `generative_summary` and stamping `last_enriched_at`, returns HTTP `200` with `ai_enrichment_pending: true`, and opportunistically updates AI fields via targeted `UPDATE` in `waitUntil` (without rolling back `last_enriched_at` on failure).
     - [x] Execute `npm run test:functions` and confirm expected test failures (Red).
-- [ ] Task: Implement Edge Function auto-healing, `opening_hours_status` normalization, and non-blocking Gemini pipeline (TDD Green phase)
-    - [ ] Add `hasValidOpeningHours` helper and update `shouldEnrich` in `supabase/functions/_shared/enrichment.ts` to auto-heal missing/empty `opening_hours` unless `opening_hours_status === 'unlisted'`.
-    - [ ] Update `NormalizedWinery` and `normalizeGooglePlaceV1` in `supabase/functions/_shared/normalization.ts` to compute/emit `opening_hours_status` and emit `reviews: null` for unrequested `basic` searches.
-    - [ ] Refactor `supabase/functions/get-winery-details/index.ts` to implement the 3-path pipeline (fresh auto-heal skip, missing-summary non-blocking `waitUntil` targeted `UPDATE`, stale-refresh non-blocking `waitUntil` targeted `UPDATE`), return transient `ai_enrichment_pending: true` when background work is dispatched, and resolve `globalThis.EdgeRuntime?.waitUntil` safely.
-    - [ ] Execute `npm run test:functions` and confirm all Deno tests pass (Green).
+- [x] Task: Implement Edge Function auto-healing, `opening_hours_status` normalization, and non-blocking Gemini pipeline (TDD Green phase) [commit: 354f937]
+    - [x] Add `hasValidOpeningHours` helper and update `shouldEnrich` in `supabase/functions/_shared/enrichment.ts` to auto-heal missing/empty `opening_hours` unless `opening_hours_status === 'unlisted'`.
+    - [x] Update `NormalizedWinery` and `normalizeGooglePlaceV1` in `supabase/functions/_shared/normalization.ts` to compute/emit `opening_hours_status` and emit `reviews: null` for unrequested `basic` searches.
+    - [x] Refactor `supabase/functions/get-winery-details/index.ts` to implement the 3-path pipeline (fresh auto-heal skip, missing-summary non-blocking `waitUntil` targeted `UPDATE`, stale-refresh non-blocking `waitUntil` targeted `UPDATE`), return transient `ai_enrichment_pending: true` when background work is dispatched, and resolve `globalThis.EdgeRuntime?.waitUntil` safely.
+    - [x] Execute `npm run test:functions` and confirm all Deno tests pass (Green).
 - [ ] Task: Conductor - User Manual Verification 'Phase 2: Edge Function Auto-Healing, Non-Clobbering Normalization & Non-Blocking Gemini Enrichment' (Protocol in workflow.md)
 
 ## Phase 3: Client Field Masks, Autocomplete Mapping, Standardizer Guard & Store Resilience (Strict TDD)
