@@ -1716,7 +1716,7 @@ describe('Supabase RPC Integration Tests', () => {
         last_enriched_at?: string | null;
         opening_hours?: Record<string, unknown> | null;
         opening_hours_status?: string | null;
-        reviews?: Array<Record<string, unknown>> | null;
+        reviews?: Array<Record<string, unknown>> | Record<string, unknown> | string | null;
         generative_summary?: Record<string, unknown> | null;
         neighborhood_summary?: Record<string, unknown> | null;
         editorial_summary?: Record<string, unknown> | null;
@@ -2175,6 +2175,54 @@ describe('Supabase RPC Integration Tests', () => {
           expect(unlistedAfterBasic.opening_hours).toBeNull();
           expect(unlistedAfterBasic.opening_hours_status).toBe('unlisted');
           expect(unlistedAfterBasic.reviews).toEqual([]);
+        }
+
+        // Sub-scenario 4C: Enriched non-array reviews payloads normalize to SQL NULL and never clobber existing reviews
+        const malformedReviewsInsertId = registerPlaceId('reviews-non-array-insert');
+        const { error: malformedInsertError } = await adminClient.rpc('bulk_upsert_wineries', {
+          p_wineries_data: [
+            buildBaseWineryPayload(malformedReviewsInsertId, {
+              enrichment_tier: 'enriched',
+              reviews: {},
+            }),
+          ],
+        });
+        expect(malformedInsertError).toBeNull();
+
+        const { data: malformedInsertRow, error: malformedInsertSelectError } = await adminClient
+          .from('wineries')
+          .select('id, google_place_id, enrichment_tier, opening_hours, opening_hours_status, reviews')
+          .eq('google_place_id', malformedReviewsInsertId)
+          .is('reviews', null)
+          .maybeSingle();
+
+        expect(malformedInsertSelectError).toBeNull();
+        expect(malformedInsertRow).not.toBeNull();
+        expect(isPersistedWineryHoursRow(malformedInsertRow)).toBe(true);
+        if (isPersistedWineryHoursRow(malformedInsertRow)) {
+          expect(malformedInsertRow.reviews).toBeNull();
+        }
+
+        const { error: malformedUpdateError } = await adminClient.rpc('bulk_upsert_wineries', {
+          p_wineries_data: [
+            buildBaseWineryPayload(enrichedPlaceId, {
+              enrichment_tier: 'enriched',
+              reviews: {},
+            }),
+          ],
+        });
+        expect(malformedUpdateError).toBeNull();
+
+        const { data: afterMalformedUpdate, error: afterMalformedUpdateError } = await adminClient
+          .from('wineries')
+          .select('id, google_place_id, enrichment_tier, opening_hours, opening_hours_status, reviews')
+          .eq('google_place_id', enrichedPlaceId)
+          .maybeSingle();
+
+        expect(afterMalformedUpdateError).toBeNull();
+        expect(isPersistedWineryHoursRow(afterMalformedUpdate)).toBe(true);
+        if (isPersistedWineryHoursRow(afterMalformedUpdate)) {
+          expect(afterMalformedUpdate.reviews).toEqual(reviews);
         }
       });
 

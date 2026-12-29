@@ -135,17 +135,15 @@ BEGIN
       v_opening_hours_status := NULL;
     END IF;
 
-    -- Strip 'null'::jsonb and guard basic-tier empty reviews arrays.
+    -- Strip 'null'::jsonb, require JSON array type, and guard basic-tier empty reviews arrays.
     v_raw_reviews := NULLIF(winery_record->'reviews', 'null'::jsonb);
     IF v_raw_reviews IS NULL THEN
       v_reviews := NULL;
+    ELSIF jsonb_typeof(v_raw_reviews) <> 'array' THEN
+      v_reviews := NULL;
     ELSIF v_enrichment_tier = 'enriched' THEN
       v_reviews := v_raw_reviews;
-    ELSIF (CASE
-      WHEN jsonb_typeof(v_raw_reviews) = 'array'
-        THEN jsonb_array_length(v_raw_reviews) > 0
-      ELSE false
-    END) THEN
+    ELSIF jsonb_array_length(v_raw_reviews) > 0 THEN
       v_reviews := v_raw_reviews;
     ELSE
       v_reviews := NULL;
@@ -248,14 +246,11 @@ BEGIN
         ELSE wineries.opening_hours_status
       END,
       reviews = CASE
-        WHEN EXCLUDED.reviews IS NOT NULL AND (
-          EXCLUDED.enrichment_tier = 'enriched'
-          OR (CASE
-            WHEN jsonb_typeof(EXCLUDED.reviews) = 'array'
-              THEN jsonb_array_length(EXCLUDED.reviews) > 0
-            ELSE false
-          END)
-        ) THEN EXCLUDED.reviews
+        WHEN EXCLUDED.reviews IS NOT NULL AND (CASE
+          WHEN jsonb_typeof(EXCLUDED.reviews) = 'array'
+            THEN EXCLUDED.enrichment_tier = 'enriched' OR jsonb_array_length(EXCLUDED.reviews) > 0
+          ELSE false
+        END) THEN EXCLUDED.reviews
         ELSE wineries.reviews
       END,
       reservable = COALESCE(EXCLUDED.reservable, wineries.reservable),
