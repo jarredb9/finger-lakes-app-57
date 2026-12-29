@@ -180,11 +180,55 @@ Deno.test("get-winery-details auth - returns 401 when Authorization Bearer token
   }
 });
 
+interface EdgeRuntimeMock {
+  waitUntil: (promise: Promise<unknown>) => void;
+}
+
+interface EdgeRuntimeHarness {
+  pendingTasks: Promise<unknown>[];
+  flush: () => Promise<void>;
+  restore: () => void;
+}
+
+function installEdgeRuntimeStub(): EdgeRuntimeHarness {
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'EdgeRuntime');
+  const pendingTasks: Promise<unknown>[] = [];
+  const mockRuntime: EdgeRuntimeMock = {
+    waitUntil(promise: Promise<unknown>) {
+      pendingTasks.push(Promise.resolve(promise));
+    },
+  };
+
+  Object.defineProperty(globalThis, 'EdgeRuntime', {
+    value: mockRuntime,
+    configurable: true,
+    writable: true,
+  });
+
+  return {
+    pendingTasks,
+    async flush() {
+      while (pendingTasks.length > 0) {
+        const batch = pendingTasks.splice(0, pendingTasks.length);
+        await Promise.all(batch);
+      }
+    },
+    restore() {
+      if (originalDescriptor) {
+        Object.defineProperty(globalThis, 'EdgeRuntime', originalDescriptor);
+      } else {
+        Reflect.deleteProperty(globalThis, 'EdgeRuntime');
+      }
+    },
+  };
+}
+
 // ============================================================================
 // 3. get-winery-details Private Review Isolation & AI Opt-In Consent Guard
 // ============================================================================
 
 Deno.test("get-winery-details privacy - filters is_private=eq.false and checks ai_enabled at database seam", async () => {
+  const edgeRuntime = installEdgeRuntimeStub();
   const envStub = mockDenoEnv({
     GOOGLE_MAPS_API_KEY: "test-key",
     SUPABASE_URL: "https://test.supabase.co",
@@ -238,6 +282,7 @@ Deno.test("get-winery-details privacy - filters is_private=eq.false and checks a
     });
 
     await getWineryDetailsHandler(req);
+    await edgeRuntime.flush();
 
     assertEquals(
       capturedVisitsUrl.includes("is_private=eq.false"),
@@ -250,12 +295,15 @@ Deno.test("get-winery-details privacy - filters is_private=eq.false and checks a
       'URL does not filter for ai_enabled profiles'
     );
   } finally {
+    await Promise.allSettled(edgeRuntime.pendingTasks);
+    edgeRuntime.restore();
     envStub.restore();
     fetchStub.restore();
   }
 });
 
 Deno.test("get-winery-details privacy - excludes private reviews and reviews from ai_enabled=false users from Gemini prompt", async () => {
+  const edgeRuntime = installEdgeRuntimeStub();
   const envStub = mockDenoEnv({
     GOOGLE_MAPS_API_KEY: "test-key",
     SUPABASE_URL: "https://test.supabase.co",
@@ -321,6 +369,7 @@ Deno.test("get-winery-details privacy - excludes private reviews and reviews fro
     });
 
     await getWineryDetailsHandler(req);
+    await edgeRuntime.flush();
 
     assertEquals(
       capturedGeminiPromptText.includes("Public opted-in review: excellent dry riesling"),
@@ -338,6 +387,8 @@ Deno.test("get-winery-details privacy - excludes private reviews and reviews fro
       'Prompt includes review from user who opted out of AI'
     );
   } finally {
+    await Promise.allSettled(edgeRuntime.pendingTasks);
+    edgeRuntime.restore();
     envStub.restore();
     fetchStub.restore();
   }

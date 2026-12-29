@@ -1,3 +1,24 @@
+export type OpeningHoursStatus = 'available' | 'unlisted';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Mirrors the PostgreSQL opening_hours validation rule: requires a JSON object
+ * containing at least one non-empty periods, weekday_text, or weekdayDescriptions array.
+ */
+export function hasValidOpeningHours(openingHours: unknown): boolean {
+  if (!isRecord(openingHours)) {
+    return false;
+  }
+  return (
+    (Array.isArray(openingHours.periods) && openingHours.periods.length > 0) ||
+    (Array.isArray(openingHours.weekday_text) && openingHours.weekday_text.length > 0) ||
+    (Array.isArray(openingHours.weekdayDescriptions) && openingHours.weekdayDescriptions.length > 0)
+  );
+}
+
 export interface NormalizedReview {
   author_name: string;
   rating?: number;
@@ -69,6 +90,7 @@ export interface NormalizedWinery {
   google_rating?: number | null;
   user_rating_count?: number | null;
   opening_hours?: unknown;
+  opening_hours_status: OpeningHoursStatus | null;
   reviews?: NormalizedReview[] | null;
   enrichment_tier: 'basic' | 'enriched';
   last_enriched_at: string | null;
@@ -93,6 +115,12 @@ export interface NormalizedWinery {
  * Enforces property-based coordinate access (latitude/longitude).
  */
 export function normalizeGooglePlaceV1(place: GooglePlaceInput, tier: 'basic' | 'enriched' = 'basic'): NormalizedWinery {
+  const validOpeningHours = hasValidOpeningHours(place.regularOpeningHours);
+  const openingHours = validOpeningHours ? place.regularOpeningHours : null;
+  const openingHoursStatus: OpeningHoursStatus | null = validOpeningHours
+    ? 'available'
+    : (tier === 'enriched' ? 'unlisted' : null);
+
   return {
     google_place_id: place.id,
     name: place.displayName?.text || '',
@@ -107,14 +135,15 @@ export function normalizeGooglePlaceV1(place: GooglePlaceInput, tier: 'basic' | 
     user_rating_count: typeof place.userRatingCount === 'number' && place.userRatingCount > 0 
       ? place.userRatingCount 
       : (typeof place.user_rating_count === 'number' && place.user_rating_count > 0 ? place.user_rating_count : null),
-    opening_hours: place.regularOpeningHours || null,
-    reviews: place.reviews ? place.reviews.map((r) => ({
+    opening_hours: openingHours,
+    opening_hours_status: openingHoursStatus,
+    reviews: Array.isArray(place.reviews) ? place.reviews.map((r) => ({
       author_name: r.authorAttribution?.displayName || 'Anonymous',
       rating: r.rating,
       relative_time_description: r.relativePublishTimeDescription,
       text: (typeof r.text === 'object' && r.text ? r.text.text : (typeof r.text === 'string' ? r.text : r.originalText?.text)) || '',
       time: r.publishTime ? new Date(r.publishTime).getTime() / 1000 : 0
-    })) : [],
+    })) : (tier === 'enriched' ? [] : null),
     enrichment_tier: tier,
     last_enriched_at: tier === 'enriched' ? new Date().toISOString() : null,
     generative_summary: place.generativeSummary ? { overview: { text: place.generativeSummary.overview?.text } } : undefined,

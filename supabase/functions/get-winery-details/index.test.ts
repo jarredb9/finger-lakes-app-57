@@ -6,6 +6,7 @@ import { normalizeGooglePlaceV1 } from "../_shared/normalization.ts";
 import { shouldEnrich } from "../_shared/enrichment.ts";
 
 Deno.test("get-winery-details - successful fetch (lazy enrichment)", async () => {
+  const edgeRuntime = installEdgeRuntimeStub();
   const envStub = mockDenoEnv({
     GEMINI_API_KEY: "AQ.test-key-mock-12345",
     GOOGLE_MAPS_API_KEY: "AIzaSyDtRMuqE7KeLC_mock",
@@ -65,23 +66,49 @@ Deno.test("get-winery-details - successful fetch (lazy enrichment)", async () =>
     assertEquals(data.user_rating_count, 150);
     assertEquals(data.primary_photo_reference, "places/ChIJtest/photos/photo_123");
     assertEquals(data.photo_references, ["places/ChIJtest/photos/photo_123"]);
+    assertEquals(data.ai_enrichment_pending, true);
 
     // Assert bulk_upsert_wineries RPC payload
     const rpcCall = fetchStub.calls.find((call) =>
       call.args[0].toString().includes("/rpc/bulk_upsert_wineries")
     );
     assertNotEquals(rpcCall, undefined, "bulk_upsert_wineries RPC was not invoked");
-    const rpcBody = JSON.parse(rpcCall!.args[1]?.body as string);
+    const rpcBody = parseJsonBody(rpcCall?.args[1]?.body);
+    assertEquals(isRecord(rpcBody) && Array.isArray(rpcBody.p_wineries_data), true);
+    if (!isRecord(rpcBody) || !Array.isArray(rpcBody.p_wineries_data)) return;
     const upsertedWinery = rpcBody.p_wineries_data[0];
-    assertNotEquals(upsertedWinery.last_enriched_at, null, "last_enriched_at should be set on successful enrichment");
-    assertNotEquals(upsertedWinery.generative_summary, null, "generative_summary should be present on success");
+    assertEquals(isRecord(upsertedWinery), true);
+    if (!isRecord(upsertedWinery)) return;
+    assertEquals(upsertedWinery.last_enriched_at, null);
+    assertEquals(upsertedWinery.opening_hours, null);
+    assertEquals(upsertedWinery.opening_hours_status, 'unlisted');
+
+    await edgeRuntime.flush();
+
+    const patchCall = fetchStub.calls.find((call) => {
+      const urlStr = call.args[0].toString();
+      const method = (call.args[1]?.method ?? (call.args[0] instanceof Request ? call.args[0].method : 'GET')).toUpperCase();
+      return urlStr.includes('/rest/v1/wineries') && method === 'PATCH';
+    });
+    assertNotEquals(patchCall, undefined, 'background PATCH to /rest/v1/wineries was not invoked');
+    const patchBody = parseJsonBody(patchCall?.args[1]?.body);
+    assertEquals(isRecord(patchBody), true);
+    if (!isRecord(patchBody)) return;
+    assertEquals(typeof patchBody.last_enriched_at, 'string', 'last_enriched_at should be set on successful enrichment');
+    if (typeof patchBody.last_enriched_at === 'string') {
+      assertEquals(Number.isNaN(Date.parse(patchBody.last_enriched_at)), false);
+    }
+    assertNotEquals(patchBody.generative_summary, null, 'generative_summary should be present on success');
   } finally {
+    await Promise.allSettled(edgeRuntime.pendingTasks);
+    edgeRuntime.restore();
     envStub.restore();
     fetchStub.restore();
   }
 });
 
 Deno.test("get-winery-details - Gemini enrichment failure leaves last_enriched_at as null and does not save fallback boilerplate", async () => {
+  const edgeRuntime = installEdgeRuntimeStub();
   const envStub = mockDenoEnv({
     GEMINI_API_KEY: "AQ.test-key-mock-12345",
     GOOGLE_MAPS_API_KEY: "AIzaSyDtRMuqE7KeLC_mock",
@@ -131,18 +158,34 @@ Deno.test("get-winery-details - Gemini enrichment failure leaves last_enriched_a
       call.args[0].toString().includes("/rpc/bulk_upsert_wineries")
     );
     assertNotEquals(rpcCall, undefined, "bulk_upsert_wineries RPC was not invoked");
-    const rpcBody = JSON.parse(rpcCall!.args[1]?.body as string);
+    const rpcBody = parseJsonBody(rpcCall?.args[1]?.body);
+    assertEquals(isRecord(rpcBody) && Array.isArray(rpcBody.p_wineries_data), true);
+    if (!isRecord(rpcBody) || !Array.isArray(rpcBody.p_wineries_data)) return;
     const upsertedWinery = rpcBody.p_wineries_data[0];
+    assertEquals(isRecord(upsertedWinery), true);
+    if (!isRecord(upsertedWinery)) return;
 
     assertEquals(upsertedWinery.last_enriched_at, null, "last_enriched_at must be null when Gemini fails");
     assertEquals(upsertedWinery.generative_summary, null, "fallback boilerplate must not be written to database on failure");
+
+    await edgeRuntime.flush();
+
+    const patchCalls = fetchStub.calls.filter((call) => {
+      const urlStr = call.args[0].toString();
+      const method = (call.args[1]?.method ?? (call.args[0] instanceof Request ? call.args[0].method : 'GET')).toUpperCase();
+      return urlStr.includes('/rest/v1/wineries') && method === 'PATCH';
+    });
+    assertEquals(patchCalls.length, 0, 'background PATCH must not be issued when Gemini fails');
   } finally {
+    await Promise.allSettled(edgeRuntime.pendingTasks);
+    edgeRuntime.restore();
     envStub.restore();
     fetchStub.restore();
   }
 });
 
-Deno.test("get-winery-details - Gemini failure preserves existing genuine summary and sets last_enriched_at to null", async () => {
+Deno.test("get-winery-details - Gemini failure preserves existing genuine summary and stamps last_enriched_at immediately", async () => {
+  const edgeRuntime = installEdgeRuntimeStub();
   const envStub = mockDenoEnv({
     GEMINI_API_KEY: "AQ.test-key-mock-12345",
     GOOGLE_MAPS_API_KEY: "AIzaSyDtRMuqE7KeLC_mock",
@@ -176,7 +219,7 @@ Deno.test("get-winery-details - Gemini failure preserves existing genuine summar
       google_place_id: "ChIJtest",
       name: "Test Winery Existing Genuine",
       enrichment_tier: "enriched",
-      last_enriched_at: null,
+      last_enriched_at: new Date().toISOString(),
       generative_summary: existingGenuineSummary,
     }
   ];
@@ -201,16 +244,32 @@ Deno.test("get-winery-details - Gemini failure preserves existing genuine summar
       call.args[0].toString().includes("/rpc/bulk_upsert_wineries")
     );
     assertNotEquals(rpcCall, undefined, "bulk_upsert_wineries RPC was not invoked");
-    const rpcBody = JSON.parse(rpcCall!.args[1]?.body as string);
+    const rpcBody = parseJsonBody(rpcCall?.args[1]?.body);
+    assertEquals(isRecord(rpcBody) && Array.isArray(rpcBody.p_wineries_data), true);
+    if (!isRecord(rpcBody) || !Array.isArray(rpcBody.p_wineries_data)) return;
     const upsertedWinery = rpcBody.p_wineries_data[0];
+    assertEquals(isRecord(upsertedWinery), true);
+    if (!isRecord(upsertedWinery)) return;
 
-    assertEquals(upsertedWinery.last_enriched_at, null, "last_enriched_at must be null when Gemini fails");
+    assertEquals(typeof upsertedWinery.last_enriched_at, 'string', 'last_enriched_at must be stamped immediately on path (c) to prevent repeated Places billing');
+    const summary = upsertedWinery.generative_summary;
     assertEquals(
-      upsertedWinery.generative_summary?.overview?.text,
+      isRecord(summary) && isRecord(summary.overview) ? summary.overview.text : undefined,
       "Hand-crafted dry riesling with slate minerality.",
       "existing genuine summary must be preserved when Gemini fails"
     );
+
+    await edgeRuntime.flush();
+
+    const patchCalls = fetchStub.calls.filter((call) => {
+      const urlStr = call.args[0].toString();
+      const method = (call.args[1]?.method ?? (call.args[0] instanceof Request ? call.args[0].method : 'GET')).toUpperCase();
+      return urlStr.includes('/rest/v1/wineries') && method === 'PATCH';
+    });
+    assertEquals(patchCalls.length, 0, 'background PATCH must not overwrite existing summary or roll back last_enriched_at on Gemini failure');
   } finally {
+    await Promise.allSettled(edgeRuntime.pendingTasks);
+    edgeRuntime.restore();
     envStub.restore();
     fetchStub.restore();
   }
@@ -300,6 +359,8 @@ Deno.test("shouldEnrich - respects freshness for unrated wineries with null rati
     google_rating: null,
     generative_summary: 'AI summary',
     primary_photo_reference: 'photo_ref_123',
+    opening_hours: { weekdayDescriptions: ['Monday: 10:00 AM – 5:00 PM'] },
+    opening_hours_status: 'available',
     last_enriched_at: new Date().toISOString(),
   };
   assertEquals(shouldEnrich(freshUnratedWinery), false);
