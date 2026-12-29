@@ -57,7 +57,7 @@
 ### Phase: Review Fixes
 - [x] Task: Apply review suggestions (sanitize Gemini `vibe_tags` before PostgREST `PATCH`; trim and URL-encode `placeId`) [commit: c3d1e98]
 
-## Phase 3: Client Field Masks, Autocomplete Mapping, Standardizer Guard & Store Resilience (Strict TDD)
+## Phase 3: Client Field Masks, Autocomplete Mapping, Standardizer Guard & Store Resilience (Strict TDD) [checkpoint: f4f7547c]
 
 - [x] Task: Write failing Jest unit tests for client masks, SDK mapping, standardizer merge guard, and `wineryStore` resilience (TDD Red phase) [commit: 3a00c49]
     - [x] Update `lib/__tests__/constants/google-maps.test.ts` to assert `ESSENTIALS_FIELD_MASK` includes `'places.rating'` and `'places.userRatingCount'`, and `ENRICHMENT_FIELD_MASK` includes `'places.regularOpeningHours'`, `'places.websiteUri'`, and `'places.internationalPhoneNumber'`.
@@ -78,7 +78,7 @@
     - [x] Update `standardizeWineryData` in `lib/utils/winery.ts` to propagate/merge `opening_hours_status` and prevent non-`'unlisted'` null hours from wiping cached valid hours.
     - [x] Update `ensureWineryDetails`, foreground in-flight deduplication, `pendingAiEnrichment` cooldown + bounded `get_winery_details_by_id` polling, and `persist.migrate` in `lib/stores/wineryStore.ts`.
     - [x] Execute targeted Jest unit tests and `npm run type-check` and confirm all checks pass (Green).
-- [ ] Task: Conductor - User Manual Verification 'Phase 3: Client Field Masks, Autocomplete Mapping, Standardizer Guard & Store Resilience' (Protocol in workflow.md)
+- [x] Task: Conductor - User Manual Verification 'Phase 3: Client Field Masks, Autocomplete Mapping, Standardizer Guard & Store Resilience' (Protocol in workflow.md) [commit: f4f7547c]
 
 ## Phase 4: UI Schedule & Pending-AI Hardening, E2E Verification & Documentation (Strict TDD)
 
