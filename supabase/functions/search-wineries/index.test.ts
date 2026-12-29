@@ -231,3 +231,120 @@ Deno.test("normalizeGooglePlaceV1 - maps rating and userRatingCount correctly fo
   assertEquals(normalized.user_rating_count, 88);
 });
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseJsonBody(body: BodyInit | null | undefined): unknown {
+  return typeof body === 'string' ? JSON.parse(body) : undefined;
+}
+
+Deno.test('search-wineries handler - basic text search sends opening_hours null, opening_hours_status null, and reviews null to bulk_upsert_wineries', async () => {
+  const envStub = mockDenoEnv({
+    GOOGLE_MAPS_API_KEY: 'test-key',
+    SUPABASE_URL: 'https://test.supabase.co',
+    SUPABASE_SERVICE_ROLE_KEY: 'test-role-key',
+  });
+
+  const capturedRpcBodies: unknown[] = [];
+  const essentialsPlace = {
+    id: 'ChIJ_basic_nonclobber',
+    displayName: { text: 'Seneca Lake Winery' },
+    formattedAddress: '100 Lake View Dr, Geneva, NY 14456',
+    location: { latitude: 42.8, longitude: -76.95 },
+    types: ['winery'],
+    rating: 4.4,
+    userRatingCount: 112,
+  };
+
+  const fetchStub = stub(
+    globalThis,
+    'fetch',
+    (url: string | URL | Request, init?: RequestInit) => {
+      const urlStr = url.toString();
+      if (urlStr.includes('/auth/v1/user')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ id: 'mock-user-id', email: 'test@example.com' }),
+            {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            },
+          ),
+        );
+      }
+      if (urlStr.includes('places.googleapis.com')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ places: [essentialsPlace] }),
+            {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            },
+          ),
+        );
+      }
+      if (urlStr.includes('/rpc/bulk_upsert_wineries')) {
+        capturedRpcBodies.push(parseJsonBody(init?.body));
+        return Promise.resolve(
+          new Response(JSON.stringify(null), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      return Promise.reject(new Error(`Unhandled fetch to ${urlStr}`));
+    },
+  );
+
+  try {
+    const req = new Request('https://test.com', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer test-jwt-token' },
+      body: JSON.stringify({ query: 'Seneca Lake Winery' }),
+    });
+
+    const res = await handler(req);
+    const responseBody: unknown = await res.json();
+
+    assertEquals(res.status, 200);
+    assertEquals(capturedRpcBodies.length, 1);
+
+    const rpcBody = capturedRpcBodies[0];
+    assertEquals(isRecord(rpcBody), true);
+    if (!isRecord(rpcBody)) return;
+
+    const wineriesData = rpcBody.p_wineries_data;
+    assertEquals(Array.isArray(wineriesData), true);
+    if (!Array.isArray(wineriesData)) return;
+    assertEquals(wineriesData.length, 1);
+
+    const upserted = wineriesData[0];
+    assertEquals(isRecord(upserted), true);
+    if (!isRecord(upserted)) return;
+
+    assertEquals(upserted.enrichment_tier, 'basic');
+    assertEquals('opening_hours' in upserted, true);
+    assertEquals(upserted.opening_hours, null);
+    assertEquals('opening_hours_status' in upserted, true);
+    assertEquals(upserted.opening_hours_status, null);
+    assertEquals('reviews' in upserted, true);
+    assertEquals(upserted.reviews, null);
+
+    assertEquals(Array.isArray(responseBody), true);
+    if (!Array.isArray(responseBody)) return;
+    assertEquals(responseBody.length, 1);
+
+    const clientWinery = responseBody[0];
+    assertEquals(isRecord(clientWinery), true);
+    if (!isRecord(clientWinery)) return;
+
+    assertEquals(clientWinery.opening_hours, null);
+    assertEquals(clientWinery.opening_hours_status, null);
+    assertEquals(clientWinery.reviews, null);
+  } finally {
+    envStub.restore();
+    fetchStub.restore();
+  }
+});
+

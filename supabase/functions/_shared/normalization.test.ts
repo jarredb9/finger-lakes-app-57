@@ -95,3 +95,98 @@ Deno.test("normalization - parkingOptions.hasEvChargingStations fallback when ev
   );
   assertEquals(parkingOmitted.has_ev_charging, null);
 });
+
+function hasOwnKey(record: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
+function readOwnField(record: object, key: string): unknown {
+  const entry = Object.entries(record).find(([entryKey]) => entryKey === key);
+  return entry ? entry[1] : undefined;
+}
+
+Deno.test('normalization - enriched tier emits opening_hours_status available for valid periods, weekdayDescriptions, or weekday_text', () => {
+  const validSchedules: unknown[] = [
+    {
+      periods: [
+        {
+          open: { day: 5, hour: 11, minute: 0 },
+          close: { day: 5, hour: 18, minute: 0 },
+        },
+      ],
+    },
+    {
+      weekdayDescriptions: ['Friday: 11:00 AM – 6:00 PM'],
+    },
+    {
+      weekday_text: ['Friday: 11:00 AM – 6:00 PM'],
+    },
+  ];
+
+  for (const regularOpeningHours of validSchedules) {
+    const result = normalizeGooglePlaceV1(
+      { ...basePlace, regularOpeningHours },
+      'enriched',
+    );
+    assertEquals(result.opening_hours, regularOpeningHours);
+    assertEquals(hasOwnKey(result, 'opening_hours_status'), true);
+    assertEquals(readOwnField(result, 'opening_hours_status'), 'available');
+  }
+});
+
+Deno.test('normalization - enriched tier emits opening_hours null, opening_hours_status unlisted, and reviews [] when hours and reviews are absent or invalid', () => {
+  const absentOrInvalidSchedules: unknown[] = [
+    undefined,
+    null,
+    {},
+    { open_now: true },
+    { open_now: true, periods: [], weekdayDescriptions: [] },
+  ];
+
+  for (const regularOpeningHours of absentOrInvalidSchedules) {
+    const place: GooglePlaceInput = regularOpeningHours === undefined
+      ? { ...basePlace }
+      : { ...basePlace, regularOpeningHours };
+    const result = normalizeGooglePlaceV1(place, 'enriched');
+
+    assertEquals(result.opening_hours, null);
+    assertEquals(hasOwnKey(result, 'opening_hours_status'), true);
+    assertEquals(readOwnField(result, 'opening_hours_status'), 'unlisted');
+    assertEquals(result.reviews, []);
+  }
+});
+
+Deno.test('normalization - basic tier emits opening_hours null, opening_hours_status null, and reviews null when unrequested or invalid, and available when valid', () => {
+  const explicitBasic = normalizeGooglePlaceV1({ ...basePlace }, 'basic');
+  const defaultBasic = normalizeGooglePlaceV1({ ...basePlace });
+
+  for (const result of [explicitBasic, defaultBasic]) {
+    assertEquals(result.enrichment_tier, 'basic');
+    assertEquals(result.opening_hours, null);
+    assertEquals(hasOwnKey(result, 'opening_hours_status'), true);
+    assertEquals(readOwnField(result, 'opening_hours_status'), null);
+    assertEquals(result.reviews, null);
+  }
+
+  for (const invalidHours of [{}, { open_now: true }]) {
+    const result = normalizeGooglePlaceV1(
+      { ...basePlace, regularOpeningHours: invalidHours },
+      'basic',
+    );
+    assertEquals(result.opening_hours, null);
+    assertEquals(hasOwnKey(result, 'opening_hours_status'), true);
+    assertEquals(readOwnField(result, 'opening_hours_status'), null);
+    assertEquals(result.reviews, null);
+  }
+
+  const validHours = {
+    weekdayDescriptions: ['Monday: 10:00 AM – 5:00 PM'],
+  };
+  const basicWithValidHours = normalizeGooglePlaceV1(
+    { ...basePlace, regularOpeningHours: validHours },
+    'basic',
+  );
+  assertEquals(basicWithValidHours.opening_hours, validHours);
+  assertEquals(hasOwnKey(basicWithValidHours, 'opening_hours_status'), true);
+  assertEquals(readOwnField(basicWithValidHours, 'opening_hours_status'), 'available');
+});
