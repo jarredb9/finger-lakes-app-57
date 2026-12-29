@@ -34,7 +34,7 @@
     - [x] Verify cleanly with `npm run type-check` and `npm run db:check-types:local`.
 - [x] Task: Conductor - User Manual Verification 'Phase 1: Database Schema, JSONB Non-Clobbering & RPC Expansion' (Protocol in workflow.md) [commit: 21b8fb89]
 
-## Phase 2: Edge Function Auto-Healing, Non-Clobbering Normalization & Non-Blocking Gemini Enrichment (Strict TDD)
+## Phase 2: Edge Function Auto-Healing, Non-Clobbering Normalization & Non-Blocking Gemini Enrichment (Strict TDD) [checkpoint: 1fdc2d07]
 
 - [x] Task: Write failing Deno unit tests for `shouldEnrich`, `normalizeGooglePlaceV1`, `search-wineries`, and non-blocking `get-winery-details` (TDD Red phase) [commit: 18d9019]
     - [x] Add Deno unit tests in `supabase/functions/get-winery-details/index.test.ts` verifying `shouldEnrich` returns `true` for fresh enriched wineries with `opening_hours: null` (or empty `{}` / `{ open_now: true }`) and `opening_hours_status: null`, returns `false` for fresh enriched wineries with `opening_hours_status: 'unlisted'` (and `true` when stale > 30 days), and returns `false` for fresh enriched wineries with valid `opening_hours` even when `opening_hours_status` is `null`.
@@ -52,7 +52,7 @@
     - [x] Update `NormalizedWinery` and `normalizeGooglePlaceV1` in `supabase/functions/_shared/normalization.ts` to compute/emit `opening_hours_status` and emit `reviews: null` for unrequested `basic` searches.
     - [x] Refactor `supabase/functions/get-winery-details/index.ts` to implement the 3-path pipeline (fresh auto-heal skip, missing-summary non-blocking `waitUntil` targeted `UPDATE`, stale-refresh non-blocking `waitUntil` targeted `UPDATE`), return transient `ai_enrichment_pending: true` when background work is dispatched, and resolve `globalThis.EdgeRuntime?.waitUntil` safely.
     - [x] Execute `npm run test:functions` and confirm all Deno tests pass (Green).
-- [ ] Task: Conductor - User Manual Verification 'Phase 2: Edge Function Auto-Healing, Non-Clobbering Normalization & Non-Blocking Gemini Enrichment' (Protocol in workflow.md)
+- [x] Task: Conductor - User Manual Verification 'Phase 2: Edge Function Auto-Healing, Non-Clobbering Normalization & Non-Blocking Gemini Enrichment' (Protocol in workflow.md) [commit: 1fdc2d07]
 
 ## Phase 3: Client Field Masks, Autocomplete Mapping, Standardizer Guard & Store Resilience (Strict TDD)
 
