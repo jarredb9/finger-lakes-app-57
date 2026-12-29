@@ -417,6 +417,7 @@ interface WineryDetailsRouterCapture {
   fetchStub: { restore: () => void };
   getPlacesCallCount: () => number;
   getGeminiCallCount: () => number;
+  placesUrls: string[];
   rpcPayloads: Array<Record<string, unknown>>;
   patchCalls: CapturedWineryPatch[];
   visitsUrls: string[];
@@ -590,6 +591,7 @@ function createWineryDetailsRouter(config: WineryDetailsRouterConfig): WineryDet
   let geminiCallCount = 0;
   let wineryGetCount = 0;
   let lastUpsertedWinery: Record<string, unknown> | null = null;
+  const placesUrls: string[] = [];
   const rpcPayloads: Array<Record<string, unknown>> = [];
   const patchCalls: CapturedWineryPatch[] = [];
   const visitsUrls: string[] = [];
@@ -616,6 +618,7 @@ function createWineryDetailsRouter(config: WineryDetailsRouterConfig): WineryDet
 
       if (urlStr.includes('places.googleapis.com')) {
         placesCallCount++;
+        placesUrls.push(urlStr);
         return Promise.resolve(
           new Response(JSON.stringify(config.googlePlace), {
             status: 200,
@@ -692,6 +695,7 @@ function createWineryDetailsRouter(config: WineryDetailsRouterConfig): WineryDet
     fetchStub,
     getPlacesCallCount: () => placesCallCount,
     getGeminiCallCount: () => geminiCallCount,
+    placesUrls,
     rpcPayloads,
     patchCalls,
     visitsUrls,
@@ -1359,6 +1363,119 @@ Deno.test('get-winery-details - path (c) stale refresh on Gemini failure preserv
     assertEquals(router.rpcPayloads.length, 1);
   } finally {
     await Promise.allSettled([responsePromise, ...edgeRuntime.pendingTasks]);
+    edgeRuntime.restore();
+    envStub.restore();
+    router.fetchStub.restore();
+  }
+});
+
+Deno.test('get-winery-details - filters non-string vibe_tags before background PostgREST PATCH', async () => {
+  const edgeRuntime = installEdgeRuntimeStub();
+  const envStub = buildEnrichmentEnv();
+
+  const router = createWineryDetailsRouter({
+    dbId: 407,
+    initialWinery: null,
+    googlePlace: {
+      id: 'ChIJ_vibe_sanitize',
+      displayName: { text: 'Sanitized Tags Winery' },
+      formattedAddress: '700 Vineyard Rd, Geneva, NY 14456',
+      location: { latitude: 42.81, longitude: -76.98 },
+      rating: 4.6,
+      userRatingCount: 55,
+      photos: [{ name: 'places/ChIJ_vibe_sanitize/photos/p1' }],
+    },
+    geminiHandler: () =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        summary: 'Crisp lakeside Riesling tasting room.',
+                        vibe_tags: ['Riesling Specialist', null, 42, { tag: 'Invalid' }, 'Lake View'],
+                        varietals: [{ name: 'Dry Riesling', sweetness: 2, body: 3 }],
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          },
+        ),
+      ),
+  });
+
+  try {
+    const res = await handler(buildDetailsRequest('ChIJ_vibe_sanitize'));
+    assertEquals(res.status, 200);
+
+    await edgeRuntime.flush();
+
+    assertEquals(router.patchCalls.length, 1);
+    assertEquals(router.patchCalls[0].body.vibe_tags, ['Riesling Specialist', 'Lake View']);
+    assertEquals(router.patchCalls[0].body.generative_summary, {
+      overview: { text: 'Crisp lakeside Riesling tasting room.' },
+    });
+  } finally {
+    await Promise.allSettled(edgeRuntime.pendingTasks);
+    edgeRuntime.restore();
+    envStub.restore();
+    router.fetchStub.restore();
+  }
+});
+
+Deno.test('get-winery-details - rejects whitespace-only placeId and trims + URL-encodes placeId for Google Places request', async () => {
+  const edgeRuntime = installEdgeRuntimeStub();
+  const envStub = buildEnrichmentEnv();
+
+  const router = createWineryDetailsRouter({
+    dbId: 408,
+    initialWinery: null,
+    googlePlace: {
+      id: 'ChIJ_encoded/test?foo=1#bar',
+      displayName: { text: 'Encoded Place Winery' },
+      formattedAddress: '800 Lake Rd, Geneva, NY 14456',
+      location: { latitude: 42.82, longitude: -76.99 },
+      rating: 4.5,
+      userRatingCount: 40,
+      photos: [{ name: 'places/ChIJ_encoded/photos/p1' }],
+    },
+    geminiHandler: () =>
+      Promise.resolve(
+        buildGeminiSuccessResponse({
+          summary: 'Summary for encoded place.',
+          vibe_tags: ['Lake View'],
+          varietals: [{ name: 'Riesling', sweetness: 2, body: 3 }],
+        }),
+      ),
+  });
+
+  try {
+    const blankRes = await handler(buildDetailsRequest('   '));
+    const blankBody: unknown = await blankRes.json();
+    assertEquals(blankRes.status, 400);
+    assertEquals(isRecord(blankBody) ? blankBody.error : undefined, 'placeId is required');
+    assertEquals(router.getPlacesCallCount(), 0);
+
+    const encodedRes = await handler(buildDetailsRequest('  ChIJ_encoded/test?foo=1#bar  '));
+    assertEquals(encodedRes.status, 200);
+    await edgeRuntime.flush();
+
+    assertEquals(router.placesUrls.length, 1);
+    assertEquals(
+      router.placesUrls[0],
+      'https://places.googleapis.com/v1/places/ChIJ_encoded%2Ftest%3Ffoo%3D1%23bar',
+    );
+  } finally {
+    await Promise.allSettled(edgeRuntime.pendingTasks);
     edgeRuntime.restore();
     envStub.restore();
     router.fetchStub.restore();

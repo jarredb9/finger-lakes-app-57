@@ -186,8 +186,9 @@ async function runBackgroundGeminiEnrichment(params: BackgroundGeminiParams): Pr
   const patchPayload: Record<string, unknown> = {
     generative_summary: geminiResult.generative_summary,
   };
-  if (geminiResult.vibe_tags.length > 0) {
-    patchPayload.vibe_tags = geminiResult.vibe_tags;
+  const sanitizedVibeTags = extractStringArray(geminiResult.vibe_tags);
+  if (sanitizedVibeTags !== null) {
+    patchPayload.vibe_tags = sanitizedVibeTags;
   }
   if (geminiResult.varietals.length > 0) {
     patchPayload.varietals = geminiResult.varietals;
@@ -246,7 +247,7 @@ export const handler = async (req: Request): Promise<Response> => {
 
     const requestBody: unknown = await req.json();
     const placeId = isRecord(requestBody) && typeof requestBody.placeId === 'string'
-      ? requestBody.placeId
+      ? requestBody.placeId.trim()
       : '';
     if (!placeId) throw new Error('placeId is required');
 
@@ -279,7 +280,7 @@ export const handler = async (req: Request): Promise<Response> => {
       throw new Error('Missing GOOGLE_MAPS_API_KEY');
     }
 
-    const response = await fetch(`https://places.googleapis.com/v1/places/${placeId}`, {
+    const response = await fetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}`, {
       method: 'GET',
       headers: {
         'X-Goog-Api-Key': apiKey,
