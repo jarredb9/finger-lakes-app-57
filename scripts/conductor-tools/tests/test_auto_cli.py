@@ -918,8 +918,10 @@ class TestPhaseLifecycleReviewOnlyAndExitCodes(unittest.TestCase):
             self.assertEqual(mock_g1.call_args.kwargs["phase_num"], 5)
             self.assertEqual(mock_g2.call_args.kwargs["phase_num"], 5)
             self.assertIn("review passed cleanly", stdout)
+            self.assertNotIn("agy --conversation", stdout)
+            self.assertNotIn("agy --conversation", stderr)
 
-    def test_medium_low_review_report_exits_0_with_non_blocking_message(self) -> None:
+    def test_medium_low_review_report_exits_0_with_non_blocking_message_and_resume_command(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = _write_synthetic_repo(
                 Path(tmp) / "repo",
@@ -927,18 +929,62 @@ class TestPhaseLifecycleReviewOnlyAndExitCodes(unittest.TestCase):
             )
             track_dir = root / "conductor" / "tracks" / "alpha-track_20261117"
             report_path = track_dir / "phase-5-review.md"
-            report_path.write_text("# Phase 5 Review\n\n### [Medium] Minor cleanup\n", encoding="utf-8")
+            report_path.write_text(
+                "# Phase 5 Review\n\n"
+                "### [Medium] Minor cleanup\n"
+                "### [Low] Defensive check\n",
+                encoding="utf-8",
+            )
 
             with (
                 patch.object(auto_cli, "dispatch_tier1_planning", return_value=True),
                 patch.object(auto_cli, "dispatch_tier2_execution", return_value=True),
                 patch.object(auto_cli, "dispatch_gate1_checkpoint", return_value="abc1234"),
-                patch.object(auto_cli, "dispatch_gate2_review", return_value=_clean_review(track_dir, 5)),
+                patch.object(
+                    auto_cli,
+                    "dispatch_gate2_review",
+                    return_value=_clean_review(track_dir, 5, conv_id="conv-med-low"),
+                ),
             ):
                 rc, stdout, stderr = _run_main(["-C", str(root), "alpha-track_20261117"])
 
             self.assertEqual(rc, 0, msg=stderr)
             self.assertIn("non-blocking Medium/Low suggestions", stdout)
+            self.assertIn("### [Medium] Minor cleanup", stdout)
+            self.assertIn("### [Low] Defensive check", stdout)
+            self.assertIn(
+                'agy --conversation conv-med-low "Apply the review suggestions from phase-5-review.md"',
+                stdout,
+            )
+
+    def test_non_severity_headings_starting_with_low_or_medium_stay_clean(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _write_synthetic_repo(
+                Path(tmp) / "repo",
+                tracks={"alpha-track_20261117": self._multi_phase_plan()},
+            )
+            track_dir = root / "conductor" / "tracks" / "alpha-track_20261117"
+            report_path = track_dir / "phase-5-review.md"
+            report_path.write_text(
+                "# Phase 5 Review\n\n### Lowercase helper notes\n### Media assets\n",
+                encoding="utf-8",
+            )
+
+            with (
+                patch.object(auto_cli, "dispatch_tier1_planning", return_value=True),
+                patch.object(auto_cli, "dispatch_tier2_execution", return_value=True),
+                patch.object(auto_cli, "dispatch_gate1_checkpoint", return_value="abc1234"),
+                patch.object(
+                    auto_cli,
+                    "dispatch_gate2_review",
+                    return_value=_clean_review(track_dir, 5, conv_id="conv-clean"),
+                ),
+            ):
+                rc, stdout, stderr = _run_main(["-C", str(root), "alpha-track_20261117"])
+
+            self.assertEqual(rc, 0, msg=stderr)
+            self.assertIn("review passed cleanly", stdout)
+            self.assertNotIn("agy --conversation", stdout)
 
     def test_no_review_skips_gate2_and_exits_0(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

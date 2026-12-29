@@ -107,7 +107,7 @@ __all__ = [
 ]
 
 _MED_LOW_SEVERITY_RE: re.Pattern[str] = re.compile(
-    r"^###\s+\[?(Medium|Low)\]?",
+    r"^###\s+\[?(Medium|Low)(?:\]|(?=$|[\s:]))",
     re.MULTILINE | re.IGNORECASE,
 )
 
@@ -367,19 +367,27 @@ def _dispatch_gate2(
         logger.log_error(f"To resume and apply review fixes, run: {resume_cmd}")
         return 2
 
-    has_med_low = False
+    med_low_findings: tuple[str, ...] = ()
     if review_result.report_path.is_file():
         try:
             report_text = review_result.report_path.read_text(encoding="utf-8")
-            has_med_low = bool(_MED_LOW_SEVERITY_RE.search(report_text))
+            med_low_findings = tuple(
+                stripped
+                for line in report_text.splitlines()
+                if (stripped := line.strip()) and _MED_LOW_SEVERITY_RE.match(stripped)
+            )
         except OSError:
-            has_med_low = False
+            med_low_findings = ()
 
-    if has_med_low:
+    if med_low_findings:
         logger.log_status(
             f"Phase {phase_num} review passed with non-blocking Medium/Low suggestions "
             f"(see {review_result.report_path})."
         )
+        for finding in med_low_findings:
+            logger.log_status(f"Suggestion: {finding}")
+        resume_cmd = format_resume_command(review_result.conversation_id, phase_num)
+        logger.log_status(f"To resume and apply review suggestions, run: {resume_cmd}")
     else:
         logger.log_status(
             f"Phase {phase_num} review passed cleanly (see {review_result.report_path})."
