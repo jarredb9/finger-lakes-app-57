@@ -77,6 +77,7 @@ export interface WineryDetailsRpc {
   google_rating: number | null;
   user_rating_count: number | null;
   opening_hours: Json | null; // Use Json for unstructured JSONB
+  opening_hours_status?: OpeningHoursStatus | null;
   reviews: Json | null; // Use Json for unstructured JSONB
   reservable: boolean | null;
   is_favorite: boolean;
@@ -173,6 +174,14 @@ export interface OpeningHours {
   toJSON?: () => Json; // From Google Places API
 }
 
+/**
+ * Tri-state Operational Hours resolution status (ADR-0015):
+ * - 'available': valid structured `periods` or `weekday_text`/`weekdayDescriptions` persisted.
+ * - 'unlisted': an authoritative enriched Google Places fetch confirmed no schedule is listed.
+ * Records holding `null` or `undefined` are un-enriched or legacy missing rows eligible for lazy auto-healing.
+ */
+export type OpeningHoursStatus = 'available' | 'unlisted';
+
 export interface Winery {
   // The 'id' here is strictly the Google Place ID for UI/Map consistency.
   id: GooglePlaceId; 
@@ -207,6 +216,7 @@ export interface Winery {
   
   // Extended Details (Lazy Loaded)
   openingHours?: OpeningHours | null;
+  opening_hours_status?: OpeningHoursStatus | null;
   reviews?: PlaceReview[] | null;
   reservable?: boolean | null;
 
