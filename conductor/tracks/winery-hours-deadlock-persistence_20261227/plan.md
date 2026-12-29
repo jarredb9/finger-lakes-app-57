@@ -71,13 +71,13 @@
         - Tracks 60s in-memory `pendingAiEnrichment` cooldown on `ai_enrichment_pending: true` (suppressing tight `get-winery-details` re-fetches and excluding pending timestamps from `partialize`), and executes bounded DB-only polls via `get_winery_details_by_id` (4s, 10s, 20s) stopping early once `generative_summary` arrives.
     - [x] Add tests in `lib/stores/__tests__/wineryStore.persist.test.ts` verifying `persist.migrate` (`version < 2`) retains enriched/full records with `opening_hours_status: 'unlisted'` while still purging truly corrupt legacy v0/v1 enriched records lacking both hours and `'unlisted'` status (keeping `version: 3`).
     - [x] Execute `./scripts/containers/run-jest-container.sh lib/__tests__/constants/google-maps.test.ts hooks/__tests__/use-places-autocomplete-session.test.ts lib/utils/__tests__/places-mapper.test.ts lib/utils/__tests__/winery.test.ts lib/stores/__tests__/wineryStore.test.ts lib/stores/__tests__/wineryStore.enrichment.test.ts lib/stores/__tests__/wineryStore.persist.test.ts` and confirm expected failures (Red).
-- [ ] Task: Implement client field masks, SDK serialization/mapping, standardizer merge guard, and `wineryStore` resilience updates (TDD Green phase)
-    - [ ] Update `ESSENTIALS_FIELD_MASK` and `ENRICHMENT_FIELD_MASK` in `lib/constants/google-maps.ts`.
-    - [ ] Update `fieldMapping` in `hooks/use-places-autocomplete-session.ts` to map `'websiteUri': 'websiteURI'`.
-    - [ ] Update `mapSdkPlaceToV1Place` in `lib/utils/places-mapper.ts` to read `place.websiteURI`, serialize SDK `regularOpeningHours` to plain JSON, emit `opening_hours_status`, and set `last_enriched_at: null`.
-    - [ ] Update `standardizeWineryData` in `lib/utils/winery.ts` to propagate/merge `opening_hours_status` and prevent non-`'unlisted'` null hours from wiping cached valid hours.
-    - [ ] Update `ensureWineryDetails`, foreground in-flight deduplication, `pendingAiEnrichment` cooldown + bounded `get_winery_details_by_id` polling, and `persist.migrate` in `lib/stores/wineryStore.ts`.
-    - [ ] Execute targeted Jest unit tests and `npm run type-check` and confirm all checks pass (Green).
+- [x] Task: Implement client field masks, SDK serialization/mapping, standardizer merge guard, and `wineryStore` resilience updates (TDD Green phase) [commit: 258b6f8]
+    - [x] Update `ESSENTIALS_FIELD_MASK` and `ENRICHMENT_FIELD_MASK` in `lib/constants/google-maps.ts`.
+    - [x] Update `fieldMapping` in `hooks/use-places-autocomplete-session.ts` to map `'websiteUri': 'websiteURI'`.
+    - [x] Update `mapSdkPlaceToV1Place` in `lib/utils/places-mapper.ts` to read `place.websiteURI`, serialize SDK `regularOpeningHours` to plain JSON, emit `opening_hours_status`, and set `last_enriched_at: null`.
+    - [x] Update `standardizeWineryData` in `lib/utils/winery.ts` to propagate/merge `opening_hours_status` and prevent non-`'unlisted'` null hours from wiping cached valid hours.
+    - [x] Update `ensureWineryDetails`, foreground in-flight deduplication, `pendingAiEnrichment` cooldown + bounded `get_winery_details_by_id` polling, and `persist.migrate` in `lib/stores/wineryStore.ts`.
+    - [x] Execute targeted Jest unit tests and `npm run type-check` and confirm all checks pass (Green).
 - [ ] Task: Conductor - User Manual Verification 'Phase 3: Client Field Masks, Autocomplete Mapping, Standardizer Guard & Store Resilience' (Protocol in workflow.md)
 
 ## Phase 4: UI Schedule & Pending-AI Hardening, E2E Verification & Documentation (Strict TDD)
