@@ -4,7 +4,7 @@
 **Specification Reference:** [spec.md](./spec.md)  
 **ADR Reference:** [ADR-0015](../../../docs/adr/0015-tri-state-operational-hours-and-non-blocking-enrichment.md)
 
-## Phase 1: Database Schema, JSONB Non-Clobbering & RPC Expansion (Strict TDD)
+## Phase 1: Database Schema, JSONB Non-Clobbering & RPC Expansion (Strict TDD) [checkpoint: 21b8fb89]
 
 - [x] Task: Write failing PostgreSQL RPC integration tests for `opening_hours_status` and JSONB non-clobbering (TDD Red phase) [commit: 2659890]
     - [x] Add integration test cases in `lib/services/__tests__/supabase-rpc.integration.test.ts` asserting `bulk_upsert_wineries`:
@@ -32,7 +32,7 @@
     - [x] Run `npm run db:gen-types` to update `lib/database.types.ts` with `opening_hours_status`.
     - [x] Export `OpeningHoursStatus = 'available' | 'unlisted'` in `lib/types.ts` and add `opening_hours_status?: OpeningHoursStatus | null` to `Winery` and `WineryDetailsRpc`.
     - [x] Verify cleanly with `npm run type-check` and `npm run db:check-types:local`.
-- [ ] Task: Conductor - User Manual Verification 'Phase 1: Database Schema, JSONB Non-Clobbering & RPC Expansion' (Protocol in workflow.md)
+- [x] Task: Conductor - User Manual Verification 'Phase 1: Database Schema, JSONB Non-Clobbering & RPC Expansion' (Protocol in workflow.md) [commit: 21b8fb89]
 
 ## Phase 2: Edge Function Auto-Healing, Non-Clobbering Normalization & Non-Blocking Gemini Enrichment (Strict TDD)
 
