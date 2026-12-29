@@ -1,9 +1,24 @@
 import { createWithEqualityFn } from 'zustand/traditional';
 import { persist, createJSONStorage } from 'zustand/middleware';
-import { Winery, Visit, GooglePlaceId, WineryDbId, MapMarkerRpc } from '@/lib/types';
+import {
+  Winery,
+  Visit,
+  GooglePlaceId,
+  WineryDbId,
+  MapMarkerRpc,
+  OpeningHoursStatus,
+  toGooglePlaceId,
+  toWineryDbId,
+} from '@/lib/types';
 import { createClient } from '@/utils/supabase/client';
 import { invokeFunction } from '@/lib/utils';
-import { standardizeWineryData, GoogleWinery } from '@/lib/utils/winery';
+import {
+  standardizeWineryData,
+  GoogleWinery,
+  isRecord,
+  hasValidOpeningHours,
+  parseOpeningHoursStatus,
+} from '@/lib/utils/winery';
 import { WineryService } from '@/lib/services/wineryService';
 import { enqueueIfOffline, handleSyncError } from './sync-utils';
 import { idbStorage } from './idb-persist-storage';
@@ -18,6 +33,7 @@ export interface WineryState {
 
   // UI State
   loadingWineryId: string | null;
+  pendingAiEnrichment: Record<string, number>;
 
   // Cache & Query operations
   getWinery: (id: string) => Winery | undefined;
@@ -53,7 +69,74 @@ export interface WineryState {
   reset: () => void;
 }
 
+const PENDING_AI_COOLDOWN_MS = 60_000;
+const PENDING_AI_POLL_DELAYS_MS: readonly number[] = [4_000, 10_000, 20_000];
 const inFlightRevalidations = new Set<string>();
+const inFlightForegroundDetails = new Map<string, Promise<Winery | null>>();
+const pendingAiPollTimers = new Map<string, ReturnType<typeof setTimeout>>();
+let storeResetEpoch = 0;
+
+function hasResolvedOpeningHours(
+  openingHours: unknown,
+  status?: OpeningHoursStatus | null
+): boolean {
+  return hasValidOpeningHours(openingHours) || status === 'unlisted';
+}
+
+function extractSummaryText(summary: unknown): string | null {
+  if (typeof summary === 'string') {
+    const trimmed = summary.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  if (!isRecord(summary)) {
+    return null;
+  }
+  const overview = summary['overview'];
+  if (isRecord(overview) && typeof overview['text'] === 'string') {
+    const trimmed = overview['text'].trim();
+    if (trimmed.length > 0) {
+      return trimmed;
+    }
+  }
+  if (typeof summary['text'] === 'string') {
+    const trimmed = summary['text'].trim();
+    if (trimmed.length > 0) {
+      return trimmed;
+    }
+  }
+  return null;
+}
+
+function hasValidGenerativeSummary(summary: unknown): boolean {
+  return extractSummaryText(summary) !== null;
+}
+
+function isAiEnrichmentPending(payload: unknown): boolean {
+  return isRecord(payload) && payload['ai_enrichment_pending'] === true;
+}
+
+function isPendingAiCooldownActive(
+  placeId: string,
+  pendingMap: Record<string, number>
+): boolean {
+  const expiry = pendingMap[placeId];
+  return typeof expiry === 'number' && expiry > Date.now();
+}
+
+function clearPendingAiPollTimer(placeId: string): void {
+  const timerId = pendingAiPollTimers.get(placeId);
+  if (timerId !== undefined) {
+    clearTimeout(timerId);
+    pendingAiPollTimers.delete(placeId);
+  }
+}
+
+function clearAllPendingAiPollTimers(): void {
+  for (const timerId of pendingAiPollTimers.values()) {
+    clearTimeout(timerId);
+  }
+  pendingAiPollTimers.clear();
+}
 
 const sanitizeWineryForCache = (winery: Winery): Winery => {
   // ST-03: Strip duplicated visit array from winery cache; visitStore is single source of truth
@@ -71,6 +154,7 @@ export const useWineryStore = createWithEqualityFn<WineryState>()(
       isLoading: false,
       error: null,
       loadingWineryId: null,
+      pendingAiEnrichment: {},
 
       getWinery: (id) => get().persistentWineries.find(w =>
         w.id === id ||
@@ -195,6 +279,93 @@ export const useWineryStore = createWithEqualityFn<WineryState>()(
           }
         }
 
+        const canonicalId =
+          existing?.id && !/^\d+$/.test(existing.id) ? existing.id : String(placeId);
+
+        const setPendingAiEnrichment = (targetId: string): void => {
+          set((state) => ({
+            pendingAiEnrichment: {
+              ...state.pendingAiEnrichment,
+              [targetId]: Date.now() + PENDING_AI_COOLDOWN_MS,
+            },
+          }));
+        };
+
+        const clearPendingAiEnrichment = (targetId: string): void => {
+          clearPendingAiPollTimer(targetId);
+          set((state) => {
+            if (!(targetId in state.pendingAiEnrichment)) {
+              return {};
+            }
+            const nextEntries = Object.entries(state.pendingAiEnrichment).filter(
+              ([key]) => key !== targetId
+            );
+            return {
+              pendingAiEnrichment: Object.fromEntries(nextEntries),
+            };
+          });
+        };
+
+        const schedulePendingAiPolls = (
+          targetId: string,
+          dbId: WineryDbId,
+          initialSummaryText: string | null
+        ): void => {
+          clearPendingAiPollTimer(targetId);
+          const pollEpoch = storeResetEpoch;
+
+          const runPoll = (attemptIndex: number): void => {
+            pendingAiPollTimers.delete(targetId);
+            if (pollEpoch !== storeResetEpoch) {
+              return;
+            }
+
+            void (async () => {
+              try {
+                const supabase = createClient();
+                const { data, error } = await supabase.rpc('get_winery_details_by_id', {
+                  p_winery_id: dbId,
+                });
+                if (pollEpoch !== storeResetEpoch) {
+                  return;
+                }
+                if (!error && Array.isArray(data) && data.length > 0) {
+                  const existingEntry = get().getWinery(targetId);
+                  const standardized = standardizeWineryData(data[0], existingEntry, {
+                    preserveUserFlags: true,
+                  });
+                  if (standardized) {
+                    get().upsertWinery(standardized);
+                    const polledSummaryText = extractSummaryText(standardized.generative_summary);
+                    const finished =
+                      initialSummaryText === null
+                        ? polledSummaryText !== null
+                        : polledSummaryText !== null && polledSummaryText !== initialSummaryText;
+                    if (finished) {
+                      clearPendingAiEnrichment(targetId);
+                      return;
+                    }
+                  }
+                }
+              } catch {}
+
+              if (
+                pollEpoch === storeResetEpoch &&
+                attemptIndex + 1 < PENDING_AI_POLL_DELAYS_MS.length
+              ) {
+                const nextDelay =
+                  PENDING_AI_POLL_DELAYS_MS[attemptIndex + 1] -
+                  PENDING_AI_POLL_DELAYS_MS[attemptIndex];
+                const nextTimerId = setTimeout(() => runPoll(attemptIndex + 1), nextDelay);
+                pendingAiPollTimers.set(targetId, nextTimerId);
+              }
+            })();
+          };
+
+          const firstTimerId = setTimeout(() => runPoll(0), PENDING_AI_POLL_DELAYS_MS[0]);
+          pendingAiPollTimers.set(targetId, firstTimerId);
+        };
+
         const isStaleRecord = (lastEnrichedAt?: string | null): boolean => {
           if (!lastEnrichedAt) return true;
           const lastDate = new Date(lastEnrichedAt);
@@ -203,8 +374,8 @@ export const useWineryStore = createWithEqualityFn<WineryState>()(
           return diffDays > 30;
         };
 
-        const revalidateInBackground = (targetPlaceId: GooglePlaceId) => {
-          let resolvedPlaceId = targetPlaceId;
+        const revalidateInBackground = (targetPlaceId: GooglePlaceId): void => {
+          let resolvedPlaceId: GooglePlaceId = targetPlaceId;
           if (/^\d+$/.test(targetPlaceId)) {
             const cached = get().getWinery(targetPlaceId);
             if (cached?.id && !/^\d+$/.test(cached.id)) {
@@ -213,7 +384,14 @@ export const useWineryStore = createWithEqualityFn<WineryState>()(
               return;
             }
           }
-          if (resolvedPlaceId.startsWith('test-') || resolvedPlaceId.startsWith('mock-') || inFlightRevalidations.has(resolvedPlaceId)) return;
+          if (
+            resolvedPlaceId.startsWith('test-') ||
+            resolvedPlaceId.startsWith('mock-') ||
+            inFlightRevalidations.has(resolvedPlaceId) ||
+            isPendingAiCooldownActive(resolvedPlaceId, get().pendingAiEnrichment)
+          ) {
+            return;
+          }
           // @ts-ignore
           const skipDetailsMock = typeof window !== 'undefined' && window._E2E_SKIP_DETAILS_MOCK;
           if (process.env.NEXT_PUBLIC_IS_E2E === 'true' && shouldMockWineries() && !skipDetailsMock) return;
@@ -223,9 +401,26 @@ export const useWineryStore = createWithEqualityFn<WineryState>()(
             .then(({ data: googleData, error: functionError }) => {
               if (!functionError && googleData) {
                 const currentExisting = get().getWinery(resolvedPlaceId);
+                const initialSummaryText = extractSummaryText(currentExisting?.generative_summary);
                 const standardized = standardizeWineryData(googleData, currentExisting || undefined, { preserveUserFlags: true });
                 if (standardized) {
                   get().upsertWinery(standardized);
+                  if (isAiEnrichmentPending(googleData)) {
+                    setPendingAiEnrichment(standardized.id);
+                    const pollDbId = standardized.dbId ?? currentExisting?.dbId;
+                    if (pollDbId) {
+                      schedulePendingAiPolls(
+                        standardized.id,
+                        pollDbId,
+                        initialSummaryText ?? extractSummaryText(standardized.generative_summary)
+                      );
+                    }
+                  } else {
+                    clearPendingAiEnrichment(standardized.id);
+                    if (resolvedPlaceId !== standardized.id) {
+                      clearPendingAiEnrichment(resolvedPlaceId);
+                    }
+                  }
                 }
               }
             })
@@ -235,127 +430,202 @@ export const useWineryStore = createWithEqualityFn<WineryState>()(
             });
         };
 
-        const isEnriched = (existing?.enrichment_tier === 'enriched' || existing?.enrichment_tier === 'full') &&
-          (existing?.reviews !== undefined && existing?.reviews !== null && Array.isArray(existing.reviews)) &&
-          (existing?.openingHours !== undefined && existing?.openingHours !== null && existing.openingHours.weekday_text && existing.openingHours.weekday_text.length > 0) &&
-          (existing?.userRatingCount !== undefined) &&
-          (existing?.generative_summary !== undefined && existing?.generative_summary !== null) &&
-          (existing?.vibe_tags !== undefined && existing?.vibe_tags !== null && Array.isArray(existing.vibe_tags) && existing.vibe_tags.length > 0);
+        const isAiCooldownActive =
+          isPendingAiCooldownActive(canonicalId, get().pendingAiEnrichment) ||
+          isPendingAiCooldownActive(String(placeId), get().pendingAiEnrichment);
+
+        const isTierEnriched =
+          existing?.enrichment_tier === 'enriched' || existing?.enrichment_tier === 'full';
+        const hasHoursResolved = hasResolvedOpeningHours(
+          existing?.openingHours,
+          existing?.opening_hours_status
+        );
         const hasZeroRating = existing?.rating === 0;
+        const hasReviews = Array.isArray(existing?.reviews);
+        const hasSummary = hasValidGenerativeSummary(existing?.generative_summary);
+        const hasVibeTags = Array.isArray(existing?.vibe_tags) && existing.vibe_tags.length > 0;
 
-        if (existing && isEnriched && !hasZeroRating) {
-          if (isStaleRecord(existing.last_enriched_at)) {
-            revalidateInBackground(placeId);
+        if (existing && isTierEnriched && hasHoursResolved && !hasZeroRating) {
+          if (isAiCooldownActive) {
+            return existing;
           }
-          return existing;
+          if (hasReviews && existing.userRatingCount !== undefined && hasSummary && hasVibeTags) {
+            if (isStaleRecord(existing.last_enriched_at)) {
+              revalidateInBackground(placeId);
+            }
+            return existing;
+          }
         }
 
-        set({ loadingWineryId: placeId });
-
-        let standardizedDb: Winery | null = null;
-
-        try {
-          const supabase = createClient();
-          let dbData = null;
-
-          let targetDbId = existing?.dbId;
-          if (!targetDbId && placeId) {
-            if (/^\d+$/.test(placeId)) {
-              targetDbId = Number(placeId) as WineryDbId;
-            } else {
-              const { data: idRow } = await supabase
-                .from('wineries')
-                .select('id')
-                .eq('google_place_id', placeId)
-                .maybeSingle();
-              if (idRow?.id) {
-                targetDbId = Number(idRow.id) as WineryDbId;
-              }
-            }
-          }
-
-          if (targetDbId) {
-            const { data } = await supabase.rpc('get_winery_details_by_id', { p_winery_id: targetDbId });
-            if (data && data.length > 0) dbData = data[0];
-          }
-
-          if (dbData) {
-            const standardized = standardizeWineryData(dbData, existing || undefined);
-            if (standardized) {
-              standardizedDb = standardized;
-              get().upsertWinery(standardized);
-
-              if (Array.isArray(dbData.visits) && dbData.visits.length > 0) {
-                try {
-                  const { useVisitStore } = await import('./visitStore');
-                  useVisitStore.getState().hydrateVisits?.(dbData.visits, dbData);
-                } catch {}
-              }
-
-              const dbIsEnriched = dbData.enrichment_tier === 'enriched' &&
-                dbData.opening_hours &&
-                dbData.user_rating_count !== undefined &&
-                Array.isArray(dbData.reviews) &&
-                dbData.generative_summary &&
-                Array.isArray(dbData.vibe_tags) && dbData.vibe_tags.length > 0;
-              const dbHasZeroRating = dbData.google_rating === 0;
-
-              if (dbIsEnriched && !dbHasZeroRating) {
-                set({ loadingWineryId: null });
-                if (isStaleRecord(dbData.last_enriched_at)) {
-                  revalidateInBackground(placeId);
-                }
-                return standardized;
-              }
-            }
-          }
-
-          // Determine effective Google Place ID for enrichment
-          let effectivePlaceId: GooglePlaceId | null = null;
-          if (!/^\d+$/.test(placeId) && !placeId.startsWith('test-') && !placeId.startsWith('mock-')) {
-            effectivePlaceId = placeId;
-          } else if (dbData?.google_place_id && !/^\d+$/.test(dbData.google_place_id)) {
-            effectivePlaceId = dbData.google_place_id as GooglePlaceId;
-          } else if (existing?.id && !/^\d+$/.test(existing.id)) {
-            effectivePlaceId = existing.id;
-          }
-
-          if (effectivePlaceId) {
-            // @ts-ignore
-            const skipDetailsMock = typeof window !== 'undefined' && window._E2E_SKIP_DETAILS_MOCK;
-            if (process.env.NEXT_PUBLIC_IS_E2E === 'true' && shouldMockWineries() && !skipDetailsMock) {
-              set({ loadingWineryId: null });
-              return standardizedDb || existing || null;
-            }
-
-            try {
-              const { data: googleData, error: functionError } = await invokeFunction('get-winery-details', {
-                body: { placeId: effectivePlaceId },
-              });
-
-              if (!functionError && googleData) {
-                const currentExisting = get().getWinery(effectivePlaceId) || get().getWinery(placeId);
-                const standardized = standardizeWineryData(googleData, currentExisting || existing || standardizedDb || undefined, { preserveUserFlags: true });
-                if (standardized) {
-                  get().upsertWinery(standardized);
-                  set({ loadingWineryId: null });
-                  return standardized;
-                }
-              } else if (functionError) {
-                console.error('[ensureWineryDetails] Edge Function failed:', functionError);
-              }
-            } catch (invokeErr) {
-              console.error('[ensureWineryDetails] Edge Function invocation exception:', invokeErr);
-            }
-          } else if (dbData && !dbData.google_place_id) {
-            console.warn(`[ensureWineryDetails] Winery ${placeId} has no google_place_id; skipping Places enrichment`);
-          }
-        } catch (error) {
-          console.error('Details fetch failed:', error);
+        const existingInFlight = inFlightForegroundDetails.get(canonicalId);
+        if (existingInFlight) {
+          return existingInFlight;
         }
 
-        set({ loadingWineryId: null });
-        return standardizedDb || existing || null;
+        const workRef: { current: Promise<Winery | null> | null } = { current: null };
+
+        const clearLoadingIfCurrent = (): void => {
+          set((state) => (state.loadingWineryId === placeId ? { loadingWineryId: null } : {}));
+        };
+
+        const workPromise = (async (): Promise<Winery | null> => {
+          set({ loadingWineryId: placeId });
+
+          let standardizedDb: Winery | null = null;
+
+          try {
+            const supabase = createClient();
+            let dbData = null;
+
+            let targetDbId: WineryDbId | null | undefined = existing?.dbId;
+            if (!targetDbId && placeId) {
+              if (/^\d+$/.test(placeId)) {
+                targetDbId = toWineryDbId(Number(placeId));
+              } else {
+                const { data: idRow } = await supabase
+                  .from('wineries')
+                  .select('id')
+                  .eq('google_place_id', placeId)
+                  .maybeSingle();
+                if (idRow?.id) {
+                  targetDbId = toWineryDbId(Number(idRow.id));
+                }
+              }
+            }
+
+            if (targetDbId) {
+              const { data } = await supabase.rpc('get_winery_details_by_id', { p_winery_id: targetDbId });
+              if (data && data.length > 0) dbData = data[0];
+            }
+
+            if (dbData) {
+              const standardized = standardizeWineryData(dbData, existing || undefined);
+              if (standardized) {
+                standardizedDb = standardized;
+                get().upsertWinery(standardized);
+
+                if (Array.isArray(dbData.visits) && dbData.visits.length > 0) {
+                  try {
+                    const { useVisitStore } = await import('./visitStore');
+                    useVisitStore.getState().hydrateVisits?.(dbData.visits, dbData);
+                  } catch {}
+                }
+
+                const dbIsTierEnriched =
+                  dbData.enrichment_tier === 'enriched' || dbData.enrichment_tier === 'full';
+                const dbHasHoursResolved = hasResolvedOpeningHours(
+                  dbData.opening_hours,
+                  parseOpeningHoursStatus(dbData.opening_hours_status)
+                );
+                const dbHasSummary = hasValidGenerativeSummary(dbData.generative_summary);
+                const dbHasVibeTags = Array.isArray(dbData.vibe_tags) && dbData.vibe_tags.length > 0;
+                const dbHasReviews = Array.isArray(dbData.reviews);
+                const dbHasZeroRating = dbData.google_rating === 0;
+
+                if (dbHasSummary && isAiCooldownActive) {
+                  clearPendingAiEnrichment(standardized.id);
+                }
+
+                if (dbIsTierEnriched && dbHasHoursResolved && !dbHasZeroRating) {
+                  if (
+                    dbHasReviews &&
+                    dbData.user_rating_count !== undefined &&
+                    dbHasSummary &&
+                    dbHasVibeTags
+                  ) {
+                    if (
+                      isStaleRecord(dbData.last_enriched_at) &&
+                      !isPendingAiCooldownActive(standardized.id, get().pendingAiEnrichment)
+                    ) {
+                      revalidateInBackground(placeId);
+                    }
+                    return standardized;
+                  }
+                  if (isPendingAiCooldownActive(standardized.id, get().pendingAiEnrichment)) {
+                    return standardized;
+                  }
+                }
+              }
+            }
+
+            // Determine effective Google Place ID for enrichment
+            let effectivePlaceId: GooglePlaceId | null = null;
+            if (!/^\d+$/.test(placeId) && !placeId.startsWith('test-') && !placeId.startsWith('mock-')) {
+              effectivePlaceId = placeId;
+            } else if (dbData?.google_place_id && !/^\d+$/.test(dbData.google_place_id)) {
+              effectivePlaceId = toGooglePlaceId(dbData.google_place_id) ?? null;
+            } else if (existing?.id && !/^\d+$/.test(existing.id)) {
+              effectivePlaceId = existing.id;
+            }
+
+            if (effectivePlaceId) {
+              // @ts-ignore
+              const skipDetailsMock = typeof window !== 'undefined' && window._E2E_SKIP_DETAILS_MOCK;
+              if (process.env.NEXT_PUBLIC_IS_E2E === 'true' && shouldMockWineries() && !skipDetailsMock) {
+                return standardizedDb || existing || null;
+              }
+
+              try {
+                const { data: googleData, error: functionError } = await invokeFunction('get-winery-details', {
+                  body: { placeId: effectivePlaceId },
+                });
+
+                if (!functionError && googleData) {
+                  const currentExisting = get().getWinery(effectivePlaceId) || get().getWinery(placeId);
+                  const standardized = standardizeWineryData(
+                    googleData,
+                    currentExisting || existing || standardizedDb || undefined,
+                    { preserveUserFlags: true }
+                  );
+                  if (standardized) {
+                    get().upsertWinery(standardized);
+                    if (isAiEnrichmentPending(googleData)) {
+                      setPendingAiEnrichment(standardized.id);
+                      const pollDbId =
+                        standardized.dbId ??
+                        existing?.dbId ??
+                        standardizedDb?.dbId ??
+                        targetDbId ??
+                        undefined;
+                      if (pollDbId) {
+                        schedulePendingAiPolls(
+                          standardized.id,
+                          pollDbId,
+                          extractSummaryText(standardized.generative_summary)
+                        );
+                      }
+                    } else {
+                      clearPendingAiEnrichment(standardized.id);
+                      if (effectivePlaceId !== standardized.id) {
+                        clearPendingAiEnrichment(effectivePlaceId);
+                      }
+                    }
+                    return standardized;
+                  }
+                } else if (functionError) {
+                  console.error('[ensureWineryDetails] Edge Function failed:', functionError);
+                }
+              } catch (invokeErr) {
+                console.error('[ensureWineryDetails] Edge Function invocation exception:', invokeErr);
+              }
+            } else if (dbData && !dbData.google_place_id) {
+              console.warn(`[ensureWineryDetails] Winery ${placeId} has no google_place_id; skipping Places enrichment`);
+            }
+          } catch (error) {
+            console.error('Details fetch failed:', error);
+          } finally {
+            clearLoadingIfCurrent();
+            if (workRef.current !== null && inFlightForegroundDetails.get(canonicalId) === workRef.current) {
+              inFlightForegroundDetails.delete(canonicalId);
+            }
+          }
+
+          return standardizedDb || existing || null;
+        })();
+
+        workRef.current = workPromise;
+        inFlightForegroundDetails.set(canonicalId, workPromise);
+        return workPromise;
       },
 
       toggleFavorite: async (target) => {
@@ -758,12 +1028,19 @@ export const useWineryStore = createWithEqualityFn<WineryState>()(
       getWishlist: () => get().persistentWineries.filter(w => w.onWishlist),
       getFavorites: () => get().persistentWineries.filter(w => w.isFavorite),
 
-      reset: () => set({
-        persistentWineries: [],
-        isLoading: false,
-        error: null,
-        loadingWineryId: null,
-      }),
+      reset: () => {
+        storeResetEpoch += 1;
+        clearAllPendingAiPollTimers();
+        inFlightForegroundDetails.clear();
+        inFlightRevalidations.clear();
+        set({
+          persistentWineries: [],
+          isLoading: false,
+          error: null,
+          loadingWineryId: null,
+          pendingAiEnrichment: {},
+        });
+      },
     }),
     {
       name: process.env.NEXT_PUBLIC_IS_E2E === 'true' ? 'winery-data-storage-e2e' : 'winery-data-storage',
@@ -795,14 +1072,11 @@ export const useWineryStore = createWithEqualityFn<WineryState>()(
               return false;
             }
 
-            // If record claims to be enriched or full, it MUST have valid openingHours
-            if (w.enrichment_tier === 'enriched' || w.enrichment_tier === 'full') {
-              const hasHours =
-                w.openingHours &&
-                typeof w.openingHours === 'object' &&
-                ((Array.isArray(w.openingHours.weekday_text) && w.openingHours.weekday_text.length > 0) ||
-                  (Array.isArray(w.openingHours.periods) && w.openingHours.periods.length > 0));
-              if (!hasHours) return false;
+            // If record claims to be enriched or full, it MUST have valid openingHours or confirmed 'unlisted' status
+            if (w['enrichment_tier'] === 'enriched' || w['enrichment_tier'] === 'full') {
+              const hasResolved =
+                hasValidOpeningHours(w['openingHours']) || w['opening_hours_status'] === 'unlisted';
+              if (!hasResolved) return false;
             }
 
             return true;

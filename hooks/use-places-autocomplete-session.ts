@@ -102,6 +102,7 @@ export function usePlacesAutocompleteSession() {
       'outdoorSeating': 'hasOutdoorSeating',
       'reservable': 'isReservable',
       'wifi': 'hasWiFi',
+      'websiteUri': 'websiteURI',
     };
 
     const fields = [

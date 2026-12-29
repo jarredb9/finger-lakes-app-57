@@ -16,6 +16,8 @@ export const ESSENTIALS_FIELD_MASK = [
   'places.types',
   'places.formattedAddress',
   'places.photos',
+  'places.rating',
+  'places.userRatingCount',
 ];
 
 /**
@@ -33,4 +35,7 @@ export const ENRICHMENT_FIELD_MASK = [
   'places.parkingOptions',
   'places.accessibilityOptions',
   'places.evChargeOptions',
+  'places.regularOpeningHours',
+  'places.websiteUri',
+  'places.internationalPhoneNumber',
 ];
