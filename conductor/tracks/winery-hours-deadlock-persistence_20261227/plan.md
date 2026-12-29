@@ -28,10 +28,10 @@
         - Guard `reviews` so basic-tier empty `'[]'::jsonb` never clobbers existing reviews while `enriched` empty `'[]'::jsonb` is allowed.
     - [x] Update `public.get_winery_details_by_id(integer)` preserving `SECURITY INVOKER`, `SET search_path TO 'public', 'pg_temp'`, and explicit `REVOKE ALL ... FROM PUBLIC, anon; GRANT EXECUTE ... TO authenticated, service_role;` to project `w.opening_hours_status` in `RETURNS TABLE` and `SELECT`.
     - [x] Run `npm run db:lint:migrations`, `npm run db:verify-migrations`, `npm run db:verify-advisor`, `npm run db:reset`, and `npm run test:integration:container -- lib/services/__tests__/supabase-rpc.integration.test.ts` and confirm all checks pass (Green).
-- [ ] Task: Regenerate Supabase database types and expand domain TypeScript interfaces [exempt: types]
-    - [ ] Run `npm run db:gen-types` to update `lib/database.types.ts` with `opening_hours_status`.
-    - [ ] Export `OpeningHoursStatus = 'available' | 'unlisted'` in `lib/types.ts` and add `opening_hours_status?: OpeningHoursStatus | null` to `Winery` and `WineryDetailsRpc`.
-    - [ ] Verify cleanly with `npm run type-check` and `npm run db:check-types:local`.
+- [x] Task: Regenerate Supabase database types and expand domain TypeScript interfaces [exempt: types] [commit: e9d0bff]
+    - [x] Run `npm run db:gen-types` to update `lib/database.types.ts` with `opening_hours_status`.
+    - [x] Export `OpeningHoursStatus = 'available' | 'unlisted'` in `lib/types.ts` and add `opening_hours_status?: OpeningHoursStatus | null` to `Winery` and `WineryDetailsRpc`.
+    - [x] Verify cleanly with `npm run type-check` and `npm run db:check-types:local`.
 - [ ] Task: Conductor - User Manual Verification 'Phase 1: Database Schema, JSONB Non-Clobbering & RPC Expansion' (Protocol in workflow.md)
 
 ## Phase 2: Edge Function Auto-Healing, Non-Clobbering Normalization & Non-Blocking Gemini Enrichment (Strict TDD)
