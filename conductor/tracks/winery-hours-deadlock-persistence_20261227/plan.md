@@ -54,6 +54,9 @@
     - [x] Execute `npm run test:functions` and confirm all Deno tests pass (Green).
 - [x] Task: Conductor - User Manual Verification 'Phase 2: Edge Function Auto-Healing, Non-Clobbering Normalization & Non-Blocking Gemini Enrichment' (Protocol in workflow.md) [commit: 1fdc2d07]
 
+### Phase: Review Fixes
+- [x] Task: Apply review suggestions (sanitize Gemini `vibe_tags` before PostgREST `PATCH`; trim and URL-encode `placeId`) [commit: c3d1e98]
+
 ## Phase 3: Client Field Masks, Autocomplete Mapping, Standardizer Guard & Store Resilience (Strict TDD)
 
 - [ ] Task: Write failing Jest unit tests for client masks, SDK mapping, standardizer merge guard, and `wineryStore` resilience (TDD Red phase)
