@@ -148,4 +148,64 @@ describe("usePlacesAutocompleteSession", () => {
 
     (process.env as any).NODE_ENV = originalEnv;
   });
+
+  it('should request ratings, regularOpeningHours, uppercase websiteURI, and internationalPhoneNumber in fetchPlaceDetails', async () => {
+    function hasStringFieldsArray(value: unknown): value is { fields: string[] } {
+      if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+        return false;
+      }
+      if (!('fields' in value)) {
+        return false;
+      }
+      return Array.isArray(value.fields) && value.fields.every((item) => typeof item === 'string');
+    }
+
+    mockFetchSuggestions.mockResolvedValueOnce({
+      suggestions: [
+        {
+          placePrediction: {
+            text: { text: 'Apple Barrel Orchards' },
+            mainText: { text: 'Apple Barrel Orchards' },
+            secondaryText: { text: 'Penn Yan, NY' },
+            toPlace: jest.fn().mockReturnValue(mockPlaceInstance),
+          },
+        },
+      ],
+    });
+
+    const { result } = renderHook(() => usePlacesAutocompleteSession());
+
+    await waitFor(() => {
+      expect(result.current.sessionToken).toBe(mockTokenInstance);
+    });
+
+    await act(async () => {
+      await result.current.fetchSuggestions('Apple Barrel');
+    });
+
+    expect(result.current.suggestions.length).toBeGreaterThanOrEqual(1);
+    const firstSuggestion = result.current.suggestions[0];
+
+    await act(async () => {
+      await result.current.fetchPlaceDetails(firstSuggestion);
+    });
+
+    expect(mockPlaceInstance.fetchFields).toHaveBeenCalledTimes(1);
+    const fetchArg: unknown = mockPlaceInstance.fetchFields.mock.calls[0]?.[0];
+    expect(hasStringFieldsArray(fetchArg)).toBe(true);
+    if (hasStringFieldsArray(fetchArg)) {
+      expect(fetchArg.fields).toEqual(
+        expect.arrayContaining([
+          'rating',
+          'userRatingCount',
+          'regularOpeningHours',
+          'websiteURI',
+          'internationalPhoneNumber',
+          'isGoodForChildren',
+          'hasOutdoorSeating',
+        ])
+      );
+      expect(fetchArg.fields).not.toContain('websiteUri');
+    }
+  });
 });

@@ -1,5 +1,5 @@
 import { createMockWinery, createMockVisit } from '@/lib/test-utils/fixtures';
-import { Winery, WineryDbId, GooglePlaceId } from '@/lib/types';
+import { Winery, WineryDbId, GooglePlaceId, toGooglePlaceId, toWineryDbId } from '@/lib/types';
 import { useWineryStore } from '../wineryStore';
 
 const mockRpc = jest.fn().mockResolvedValue({ data: [], error: null });
@@ -639,5 +639,473 @@ describe('WineryUIStore: fetchWineryData', () => {
 
       consoleErrorSpy.mockRestore();
     });
+  });
+});
+
+describe('WineryUIStore: Operational Hours Auto-Healing, Unlisted No-Loop & Foreground Deduplication (Issue #75 / ADR-0015)', () => {
+  interface Deferred<T> {
+    promise: Promise<T>;
+    resolve: (value: T) => void;
+    reject: (reason?: unknown) => void;
+  }
+
+  function createDeferred<T>(): Deferred<T> {
+    let resolveFn: ((value: T) => void) | null = null;
+    let rejectFn: ((reason?: unknown) => void) | null = null;
+    const promise = new Promise<T>((resolve, reject) => {
+      resolveFn = resolve;
+      rejectFn = reject;
+    });
+    return {
+      promise,
+      resolve: (value: T) => {
+        if (!resolveFn) {
+          throw new Error('Deferred resolve function was not initialized');
+        }
+        resolveFn(value);
+      },
+      reject: (reason?: unknown) => {
+        if (!rejectFn) {
+          throw new Error('Deferred reject function was not initialized');
+        }
+        rejectFn(reason);
+      },
+    };
+  }
+
+  function requirePlaceId(raw: string): GooglePlaceId {
+    const id = toGooglePlaceId(raw);
+    if (!id) {
+      throw new Error(`Invalid test GooglePlaceId: ${raw}`);
+    }
+    return id;
+  }
+
+  function requireDbId(raw: number): WineryDbId {
+    const id = toWineryDbId(raw);
+    if (!id) {
+      throw new Error(`Invalid test WineryDbId: ${raw}`);
+    }
+    return id;
+  }
+
+  beforeEach(() => {
+    window._E2E_SKIP_WINERY_INJECTION = true;
+    window._E2E_SKIP_DETAILS_MOCK = true;
+    mockRpc.mockReset();
+    mockInvoke.mockReset();
+    mockFrom.mockClear();
+    mockRpc.mockResolvedValue({ data: [], error: null });
+    mockInvoke.mockResolvedValue({ data: null, error: null });
+    useWineryStore.getState().reset();
+  });
+
+  it('auto-heals deadlocked fresh enriched cached and DB rows lacking valid openingHours when status is not unlisted', async () => {
+    const freshTimestamp = new Date().toISOString();
+    const deadlockedNullId = requirePlaceId('ChIJ_deadlocked_null');
+    const cachedDeadlocked: Winery = {
+      ...createMockWinery(),
+      id: deadlockedNullId,
+      dbId: requireDbId(401),
+      enrichment_tier: 'enriched',
+      last_enriched_at: freshTimestamp,
+      openingHours: null,
+      opening_hours_status: null,
+      reviews: [{ author_name: 'Tester', rating: 5, text: 'Great wine', time: 1, relative_time_description: 'now' }],
+      userRatingCount: 42,
+      generative_summary: 'Existing summary',
+      vibe_tags: ['Dog Friendly'],
+    };
+
+    useWineryStore.setState({ persistentWineries: [cachedDeadlocked] });
+
+    mockRpc.mockResolvedValueOnce({
+      data: [
+        {
+          id: 401,
+          google_place_id: 'ChIJ_deadlocked_null',
+          name: cachedDeadlocked.name,
+          latitude: cachedDeadlocked.latitude,
+          longitude: cachedDeadlocked.longitude,
+          enrichment_tier: 'enriched',
+          last_enriched_at: freshTimestamp,
+          opening_hours: null,
+          opening_hours_status: null,
+          reviews: [{ author_name: 'Tester', rating: 5, text: 'Great wine', time: 1, relative_time_description: 'now' }],
+          user_rating_count: 42,
+          generative_summary: 'Existing summary',
+          vibe_tags: ['Dog Friendly'],
+          visits: [],
+        },
+      ],
+      error: null,
+    });
+    mockInvoke.mockResolvedValueOnce({
+      data: {
+        id: 401,
+        google_place_id: 'ChIJ_deadlocked_null',
+        name: cachedDeadlocked.name,
+        latitude: cachedDeadlocked.latitude,
+        longitude: cachedDeadlocked.longitude,
+        enrichment_tier: 'enriched',
+        last_enriched_at: freshTimestamp,
+        opening_hours: { weekday_text: ['Mon: 10am-5pm'] },
+        opening_hours_status: 'available',
+        reviews: [{ author_name: 'Tester', rating: 5, text: 'Great wine', time: 1, relative_time_description: 'now' }],
+        user_rating_count: 42,
+        generative_summary: 'Existing summary',
+        vibe_tags: ['Dog Friendly'],
+      },
+      error: null,
+    });
+
+    const healedNull = await useWineryStore.getState().ensureWineryDetails(deadlockedNullId);
+    expect(mockInvoke).toHaveBeenCalledTimes(1);
+    expect(mockInvoke).toHaveBeenCalledWith('get-winery-details', { body: { placeId: 'ChIJ_deadlocked_null' } });
+    expect(healedNull?.openingHours?.weekday_text).toEqual(['Mon: 10am-5pm']);
+    expect(healedNull?.opening_hours_status).toBe('available');
+    expect(useWineryStore.getState().getWinery('ChIJ_deadlocked_null')?.opening_hours_status).toBe('available');
+
+    mockRpc.mockClear();
+    mockInvoke.mockClear();
+
+    const deadlockedEmptyId = requirePlaceId('ChIJ_deadlocked_empty');
+    const cachedBasic: Winery = {
+      ...createMockWinery(),
+      id: deadlockedEmptyId,
+      dbId: requireDbId(402),
+      enrichment_tier: 'basic',
+      openingHours: null,
+      opening_hours_status: null,
+    };
+    useWineryStore.setState({ persistentWineries: [cachedBasic] });
+
+    mockRpc.mockResolvedValueOnce({
+      data: [
+        {
+          id: 402,
+          google_place_id: 'ChIJ_deadlocked_empty',
+          name: cachedBasic.name,
+          latitude: cachedBasic.latitude,
+          longitude: cachedBasic.longitude,
+          enrichment_tier: 'enriched',
+          last_enriched_at: freshTimestamp,
+          opening_hours: {},
+          opening_hours_status: null,
+          reviews: [{ author_name: 'A', rating: 5, text: 'Great', time: 1, relative_time_description: 'now' }],
+          user_rating_count: 15,
+          generative_summary: 'Summary',
+          vibe_tags: ['Scenic'],
+          visits: [],
+        },
+      ],
+      error: null,
+    });
+    mockInvoke.mockResolvedValueOnce({
+      data: {
+        id: 402,
+        google_place_id: 'ChIJ_deadlocked_empty',
+        name: cachedBasic.name,
+        latitude: cachedBasic.latitude,
+        longitude: cachedBasic.longitude,
+        enrichment_tier: 'enriched',
+        last_enriched_at: freshTimestamp,
+        opening_hours: { weekday_text: ['Tue: 11am-6pm'] },
+        opening_hours_status: 'available',
+        reviews: [{ author_name: 'A', rating: 5, text: 'Great', time: 1, relative_time_description: 'now' }],
+        user_rating_count: 15,
+        generative_summary: 'Summary',
+        vibe_tags: ['Scenic'],
+      },
+      error: null,
+    });
+
+    const healedEmpty = await useWineryStore.getState().ensureWineryDetails(deadlockedEmptyId);
+    expect(mockInvoke).toHaveBeenCalledTimes(1);
+    expect(mockInvoke).toHaveBeenCalledWith('get-winery-details', { body: { placeId: 'ChIJ_deadlocked_empty' } });
+    expect(healedEmpty?.openingHours?.weekday_text).toEqual(['Tue: 11am-6pm']);
+    expect(healedEmpty?.opening_hours_status).toBe('available');
+  });
+
+  it('avoids re-enrichment loops for fresh confirmed opening_hours_status unlisted wineries on cached and DB paths', async () => {
+    const freshTimestamp = new Date().toISOString();
+    const unlistedCachedId = requirePlaceId('ChIJ_unlisted_cached');
+    const cachedUnlisted: Winery = {
+      ...createMockWinery(),
+      id: unlistedCachedId,
+      dbId: requireDbId(403),
+      enrichment_tier: 'enriched',
+      last_enriched_at: freshTimestamp,
+      openingHours: null,
+      opening_hours_status: 'unlisted',
+      reviews: [],
+      userRatingCount: 18,
+      generative_summary: 'Hunt Country Vineyards overview.',
+      vibe_tags: ['Organic'],
+    };
+    useWineryStore.setState({ persistentWineries: [cachedUnlisted] });
+
+    const cachedResult = await useWineryStore.getState().ensureWineryDetails(unlistedCachedId);
+    expect(mockRpc).not.toHaveBeenCalled();
+    expect(mockInvoke).not.toHaveBeenCalled();
+    expect(cachedResult?.opening_hours_status).toBe('unlisted');
+    expect(cachedResult?.openingHours).toBeNull();
+
+    const unlistedDbId = requirePlaceId('ChIJ_unlisted_db');
+    const basicMarker: Winery = {
+      ...createMockWinery(),
+      id: unlistedDbId,
+      dbId: requireDbId(404),
+      enrichment_tier: 'basic',
+      openingHours: null,
+      opening_hours_status: null,
+    };
+    useWineryStore.setState({ persistentWineries: [basicMarker] });
+
+    mockRpc.mockResolvedValueOnce({
+      data: [
+        {
+          id: 404,
+          google_place_id: 'ChIJ_unlisted_db',
+          name: basicMarker.name,
+          latitude: basicMarker.latitude,
+          longitude: basicMarker.longitude,
+          enrichment_tier: 'enriched',
+          last_enriched_at: freshTimestamp,
+          opening_hours: null,
+          opening_hours_status: 'unlisted',
+          reviews: [],
+          user_rating_count: 18,
+          generative_summary: 'Overview',
+          vibe_tags: ['Scenic'],
+          visits: [],
+        },
+      ],
+      error: null,
+    });
+
+    await useWineryStore.getState().ensureWineryDetails(unlistedDbId);
+    expect(mockRpc).toHaveBeenCalledTimes(1);
+    expect(mockRpc).toHaveBeenCalledWith('get_winery_details_by_id', { p_winery_id: 404 });
+    expect(mockInvoke).not.toHaveBeenCalled();
+    expect(useWineryStore.getState().getWinery('ChIJ_unlisted_db')?.opening_hours_status).toBe('unlisted');
+  });
+
+  it('recognizes periods-only 24/7 openingHours without weekday_text as resolved', async () => {
+    const periodsOnlyId = requirePlaceId('ChIJ_periods_247');
+    const cachedPeriodsOnly: Winery = {
+      ...createMockWinery(),
+      id: periodsOnlyId,
+      dbId: requireDbId(405),
+      enrichment_tier: 'enriched',
+      last_enriched_at: new Date().toISOString(),
+      openingHours: { periods: [{ open: { day: 0, hour: 0, minute: 0 } }] },
+      opening_hours_status: 'available',
+      reviews: [],
+      userRatingCount: 20,
+      generative_summary: 'Always open tasting kiosk.',
+      vibe_tags: ['Self Guided'],
+    };
+    useWineryStore.setState({ persistentWineries: [cachedPeriodsOnly] });
+
+    const result = await useWineryStore.getState().ensureWineryDetails(periodsOnlyId);
+    expect(mockRpc).not.toHaveBeenCalled();
+    expect(mockInvoke).not.toHaveBeenCalled();
+    expect(result?.openingHours?.periods).toEqual([{ open: { day: 0, hour: 0, minute: 0 } }]);
+  });
+
+  it('deduplicates concurrent foreground ensureWineryDetails calls for the same placeId and cleans up on settlement', async () => {
+    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const concurrentId = requirePlaceId('ChIJ_concurrent_fg');
+    const basicWinery: Winery = {
+      ...createMockWinery(),
+      id: concurrentId,
+      dbId: requireDbId(406),
+      enrichment_tier: 'basic',
+      openingHours: null,
+    };
+    useWineryStore.setState({ persistentWineries: [basicWinery] });
+
+    const deferredRpc = createDeferred<{ data: Array<Record<string, unknown>>; error: null }>();
+    const deferredInvoke = createDeferred<{ data: Record<string, unknown>; error: null }>();
+
+    mockRpc.mockReturnValueOnce(deferredRpc.promise);
+    mockInvoke.mockReturnValueOnce(deferredInvoke.promise);
+
+    const p1 = useWineryStore.getState().ensureWineryDetails(concurrentId);
+    const p2 = useWineryStore.getState().ensureWineryDetails(concurrentId);
+
+    deferredRpc.resolve({
+      data: [
+        {
+          id: 406,
+          google_place_id: 'ChIJ_concurrent_fg',
+          name: basicWinery.name,
+          latitude: basicWinery.latitude,
+          longitude: basicWinery.longitude,
+          enrichment_tier: 'basic',
+          opening_hours: null,
+          visits: [],
+        },
+      ],
+      error: null,
+    });
+    deferredInvoke.resolve({
+      data: {
+        id: 406,
+        google_place_id: 'ChIJ_concurrent_fg',
+        name: basicWinery.name,
+        latitude: basicWinery.latitude,
+        longitude: basicWinery.longitude,
+        enrichment_tier: 'enriched',
+        opening_hours: { weekday_text: ['Wed: 10am-5pm'] },
+        opening_hours_status: 'available',
+      },
+      error: null,
+    });
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(mockRpc).toHaveBeenCalledTimes(1);
+    expect(mockInvoke).toHaveBeenCalledTimes(1);
+    expect(r1?.openingHours?.weekday_text).toEqual(['Wed: 10am-5pm']);
+    expect(r1?.opening_hours_status).toBe('available');
+    expect(r2?.openingHours?.weekday_text).toEqual(['Wed: 10am-5pm']);
+    expect(r2?.opening_hours_status).toBe('available');
+
+    mockRpc.mockClear();
+    mockInvoke.mockClear();
+
+    const retryId = requirePlaceId('ChIJ_concurrent_retry');
+    useWineryStore.setState({
+      persistentWineries: [
+        {
+          ...createMockWinery(),
+          id: retryId,
+          dbId: requireDbId(409),
+          enrichment_tier: 'basic',
+          openingHours: null,
+        },
+      ],
+    });
+    mockRpc.mockResolvedValue({ data: [], error: null });
+    mockInvoke.mockRejectedValueOnce(new Error('Transient failure'));
+    await useWineryStore.getState().ensureWineryDetails(retryId);
+    expect(mockInvoke).toHaveBeenCalledTimes(1);
+
+    mockInvoke.mockResolvedValueOnce({
+      data: {
+        id: 409,
+        google_place_id: 'ChIJ_concurrent_retry',
+        name: 'Retry Winery',
+        latitude: 42.7,
+        longitude: -76.9,
+        enrichment_tier: 'enriched',
+        opening_hours: { weekday_text: ['Thu: 10am-5pm'] },
+        opening_hours_status: 'available',
+      },
+      error: null,
+    });
+    const retried = await useWineryStore.getState().ensureWineryDetails(retryId);
+    expect(mockInvoke).toHaveBeenCalledTimes(2);
+    expect(retried?.opening_hours_status).toBe('available');
+
+    consoleErrorSpy.mockRestore();
+  });
+
+  it('only clears loadingWineryId when it still matches the finishing placeId', async () => {
+    const idA = requirePlaceId('ChIJ_race_A');
+    const idB = requirePlaceId('ChIJ_race_B');
+
+    useWineryStore.setState({
+      persistentWineries: [
+        {
+          ...createMockWinery(),
+          id: idA,
+          dbId: requireDbId(407),
+          name: 'Winery A',
+          enrichment_tier: 'basic',
+          openingHours: null,
+        },
+        {
+          ...createMockWinery(),
+          id: idB,
+          dbId: requireDbId(408),
+          name: 'Winery B',
+          enrichment_tier: 'basic',
+          openingHours: null,
+        },
+      ],
+    });
+
+    const deferredA = createDeferred<{ data: Record<string, unknown>; error: null }>();
+    const deferredB = createDeferred<{ data: Record<string, unknown>; error: null }>();
+
+    mockRpc.mockImplementation(async (fnName: string, params?: { p_winery_id?: number }) => {
+      if (fnName === 'get_winery_details_by_id' && params?.p_winery_id === 407) {
+        return {
+          data: [{ id: 407, google_place_id: 'ChIJ_race_A', name: 'Winery A', latitude: 42.6, longitude: -76.9, enrichment_tier: 'basic', opening_hours: null, visits: [] }],
+          error: null,
+        };
+      }
+      if (fnName === 'get_winery_details_by_id' && params?.p_winery_id === 408) {
+        return {
+          data: [{ id: 408, google_place_id: 'ChIJ_race_B', name: 'Winery B', latitude: 42.7, longitude: -76.8, enrichment_tier: 'basic', opening_hours: null, visits: [] }],
+          error: null,
+        };
+      }
+      return { data: [], error: null };
+    });
+
+    mockInvoke.mockImplementation((fnName: string, options?: { body?: { placeId?: string } }) => {
+      if (fnName === 'get-winery-details' && options?.body?.placeId === 'ChIJ_race_A') {
+        return deferredA.promise;
+      }
+      if (fnName === 'get-winery-details' && options?.body?.placeId === 'ChIJ_race_B') {
+        return deferredB.promise;
+      }
+      return Promise.resolve({ data: null, error: null });
+    });
+
+    const promiseA = useWineryStore.getState().ensureWineryDetails(idA);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(useWineryStore.getState().loadingWineryId).toBe('ChIJ_race_A');
+
+    const promiseB = useWineryStore.getState().ensureWineryDetails(idB);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(useWineryStore.getState().loadingWineryId).toBe('ChIJ_race_B');
+
+    deferredA.resolve({
+      data: {
+        id: 407,
+        google_place_id: 'ChIJ_race_A',
+        name: 'Winery A',
+        latitude: 42.6,
+        longitude: -76.9,
+        enrichment_tier: 'enriched',
+        opening_hours: { weekday_text: ['Mon: 10am-5pm'] },
+        opening_hours_status: 'available',
+      },
+      error: null,
+    });
+    await promiseA;
+    expect(useWineryStore.getState().loadingWineryId).toBe('ChIJ_race_B');
+
+    deferredB.resolve({
+      data: {
+        id: 408,
+        google_place_id: 'ChIJ_race_B',
+        name: 'Winery B',
+        latitude: 42.7,
+        longitude: -76.8,
+        enrichment_tier: 'enriched',
+        opening_hours: { weekday_text: ['Tue: 10am-5pm'] },
+        opening_hours_status: 'available',
+      },
+      error: null,
+    });
+    await promiseB;
+    expect(useWineryStore.getState().loadingWineryId).toBeNull();
   });
 });

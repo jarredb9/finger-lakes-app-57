@@ -107,7 +107,7 @@ describe("places-mapper", () => {
         hasOutdoorSeating: true,
       };
 
-      const result = mapSdkPlaceToV1Place(mockSdkPlace, "Fallback Name", "2026-08-26T12:00:00.000Z");
+      const result = mapSdkPlaceToV1Place(mockSdkPlace, 'Fallback Name');
 
       expect(result).toEqual(
         expect.objectContaining({
@@ -125,7 +125,7 @@ describe("places-mapper", () => {
           good_for_children: false,
           outdoor_seating: true,
           enrichment_tier: "enriched",
-          last_enriched_at: "2026-08-26T12:00:00.000Z",
+          last_enriched_at: null,
         })
       );
     });
@@ -256,6 +256,238 @@ describe("places-mapper", () => {
       expect(winery?.serves_wine).toBe(true);
       expect((winery as any).lat).toBeUndefined();
       expect((winery as any).lng).toBeUndefined();
+    });
+
+    it('extracts uppercase SDK websiteURI (prioritizing websiteURI > websiteUri > website) and internationalPhoneNumber', () => {
+      const primaryResult = mapSdkPlaceToV1Place({
+        id: 'ChIJ_URI_1',
+        displayName: 'Apple Barrel Orchards',
+        websiteURI: 'https://applebarrelorchards.com',
+        internationalPhoneNumber: '+1 315-536-2000',
+      });
+
+      expect(primaryResult.website).toBe('https://applebarrelorchards.com');
+      expect(primaryResult.phone).toBe('+1 315-536-2000');
+      expect(primaryResult.last_enriched_at).toBeNull();
+
+      const priorityResult = mapSdkPlaceToV1Place({
+        id: 'ChIJ_URI_2',
+        displayName: 'Priority Winery',
+        websiteURI: 'https://sdk-primary.example',
+        websiteUri: 'https://rest-secondary.example',
+        website: 'https://legacy.example',
+      });
+
+      expect(priorityResult.website).toBe('https://sdk-primary.example');
+    });
+
+    it('serializes prototype-getter SDK regularOpeningHours into plain JSON and emits opening_hours_status available', () => {
+      function isPlainRecord(value: unknown): value is Record<string, unknown> {
+        return typeof value === 'object' && value !== null && !Array.isArray(value);
+      }
+
+      class SdkOpeningHoursPointProto {
+        private readonly dayValue: number;
+        private readonly hourValue: number;
+        private readonly minuteValue: number;
+
+        constructor(dayValue: number, hourValue: number, minuteValue: number) {
+          this.dayValue = dayValue;
+          this.hourValue = hourValue;
+          this.minuteValue = minuteValue;
+        }
+
+        get day(): number {
+          return this.dayValue;
+        }
+
+        get hour(): number {
+          return this.hourValue;
+        }
+
+        get minute(): number {
+          return this.minuteValue;
+        }
+      }
+
+      class SdkOpeningHoursPeriodProto {
+        private readonly openPoint: SdkOpeningHoursPointProto;
+        private readonly closePoint: SdkOpeningHoursPointProto;
+
+        constructor(openPoint: SdkOpeningHoursPointProto, closePoint: SdkOpeningHoursPointProto) {
+          this.openPoint = openPoint;
+          this.closePoint = closePoint;
+        }
+
+        get open(): SdkOpeningHoursPointProto {
+          return this.openPoint;
+        }
+
+        get close(): SdkOpeningHoursPointProto {
+          return this.closePoint;
+        }
+      }
+
+      class SdkOpeningHoursProto {
+        get periods(): SdkOpeningHoursPeriodProto[] {
+          return [
+            new SdkOpeningHoursPeriodProto(
+              new SdkOpeningHoursPointProto(1, 10, 0),
+              new SdkOpeningHoursPointProto(1, 17, 0)
+            ),
+          ];
+        }
+
+        get weekdayDescriptions(): string[] {
+          return ['Monday: 10:00 AM – 5:00 PM'];
+        }
+      }
+
+      const protoHours = new SdkOpeningHoursProto();
+      expect(Object.keys(protoHours)).toEqual([]);
+
+      const result = mapSdkPlaceToV1Place({
+        id: 'ChIJ_SDK_PROTO',
+        displayName: 'Proto Hours Winery',
+        location: { lat: () => 42.6, lng: () => -76.9 },
+        regularOpeningHours: protoHours,
+      });
+
+      expect(result.opening_hours_status).toBe('available');
+      expect(result.last_enriched_at).toBeNull();
+      expect(isPlainRecord(result.opening_hours)).toBe(true);
+      expect(Object.getPrototypeOf(result.opening_hours)).toBe(Object.prototype);
+
+      const roundTripped: unknown = JSON.parse(JSON.stringify(result.opening_hours));
+      expect(isPlainRecord(roundTripped)).toBe(true);
+      if (isPlainRecord(roundTripped)) {
+        expect(roundTripped.periods).toEqual([
+          {
+            open: { day: 1, hour: 10, minute: 0 },
+            close: { day: 1, hour: 17, minute: 0 },
+          },
+        ]);
+        expect(roundTripped.weekday_text ?? roundTripped.weekdayDescriptions).toEqual([
+          'Monday: 10:00 AM – 5:00 PM',
+        ]);
+      }
+
+      const winery = standardizeWineryData(result);
+      expect(winery?.openingHours?.weekday_text).toEqual(['Monday: 10:00 AM – 5:00 PM']);
+      expect(winery?.openingHours?.periods).toHaveLength(1);
+    });
+
+    it('serializes class-based SDK regularOpeningHours via toJSON when available', () => {
+      function isPlainRecord(value: unknown): value is Record<string, unknown> {
+        return typeof value === 'object' && value !== null && !Array.isArray(value);
+      }
+
+      class SdkOpeningHoursWithToJson {
+        toJsonCalls = 0;
+
+        toJSON(): Record<string, unknown> {
+          this.toJsonCalls += 1;
+          return {
+            periods: [{ open: { day: 0, hour: 0, minute: 0 } }],
+            weekdayDescriptions: ['Open 24 hours'],
+          };
+        }
+      }
+
+      const toJsonHours = new SdkOpeningHoursWithToJson();
+      const result = mapSdkPlaceToV1Place({
+        id: 'ChIJ_SDK_TOJSON',
+        displayName: 'ToJSON Hours Winery',
+        location: { lat: () => 42.6, lng: () => -76.9 },
+        regularOpeningHours: toJsonHours,
+      });
+
+      expect(toJsonHours.toJsonCalls).toBeGreaterThanOrEqual(1);
+      expect(Object.getPrototypeOf(result.opening_hours)).toBe(Object.prototype);
+
+      const roundTripped: unknown = JSON.parse(JSON.stringify(result.opening_hours));
+      expect(isPlainRecord(roundTripped)).toBe(true);
+      if (isPlainRecord(roundTripped)) {
+        expect(roundTripped.periods).toEqual([{ open: { day: 0, hour: 0, minute: 0 } }]);
+        expect(roundTripped.weekday_text ?? roundTripped.weekdayDescriptions).toEqual([
+          'Open 24 hours',
+        ]);
+      }
+
+      expect(result.opening_hours_status).toBe('available');
+      expect(result.last_enriched_at).toBeNull();
+    });
+
+    it('emits opening_hours null and opening_hours_status unlisted when hours are requested but absent or empty', () => {
+      const cases: Array<Record<string, unknown>> = [
+        { id: 'ChIJ_EMPTY_1', displayName: 'Omitted Hours' },
+        { id: 'ChIJ_EMPTY_2', displayName: 'Null Hours', regularOpeningHours: null },
+        { id: 'ChIJ_EMPTY_3', displayName: 'Empty Object Hours', regularOpeningHours: {} },
+        { id: 'ChIJ_EMPTY_4', displayName: 'OpenNow Only Hours', regularOpeningHours: { open_now: true } },
+        {
+          id: 'ChIJ_EMPTY_5',
+          displayName: 'Empty Arrays Hours',
+          regularOpeningHours: { periods: [], weekdayDescriptions: [] },
+        },
+      ];
+
+      for (const sdkPlace of cases) {
+        const result = mapSdkPlaceToV1Place(sdkPlace);
+        expect(result.opening_hours).toBeNull();
+        expect(result.opening_hours_status).toBe('unlisted');
+        expect(result.last_enriched_at).toBeNull();
+      }
+    });
+
+    it('emits opening_hours_status null when hoursRequested is false unless valid hours are still present', () => {
+      interface MapSdkPlaceOptionsInput {
+        hoursRequested?: boolean;
+      }
+
+      function isPlainRecord(value: unknown): value is Record<string, unknown> {
+        return typeof value === 'object' && value !== null && !Array.isArray(value);
+      }
+
+      function callMapSdkPlace(
+        place: unknown,
+        fallbackText: string,
+        options: MapSdkPlaceOptionsInput
+      ): Record<string, unknown> {
+        const raw: unknown = Reflect.apply(mapSdkPlaceToV1Place, undefined, [place, fallbackText, options]);
+        if (!isPlainRecord(raw)) {
+          throw new Error('Expected mapSdkPlaceToV1Place to return a plain object');
+        }
+        return raw;
+      }
+
+      const absentResult = callMapSdkPlace(
+        { id: 'ChIJ_NO_REQ_1', displayName: 'Unrequested Absent' },
+        '',
+        { hoursRequested: false }
+      );
+      expect(absentResult.opening_hours).toBeNull();
+      expect(absentResult.opening_hours_status).toBeNull();
+      expect(absentResult.last_enriched_at).toBeNull();
+
+      const emptyResult = callMapSdkPlace(
+        { id: 'ChIJ_NO_REQ_2', displayName: 'Unrequested Empty', regularOpeningHours: { open_now: false } },
+        '',
+        { hoursRequested: false }
+      );
+      expect(emptyResult.opening_hours).toBeNull();
+      expect(emptyResult.opening_hours_status).toBeNull();
+
+      const validResult = callMapSdkPlace(
+        {
+          id: 'ChIJ_NO_REQ_3',
+          displayName: 'Unrequested With Valid Hours',
+          regularOpeningHours: { weekdayDescriptions: ['Fri: 11:00 AM – 6:00 PM'] },
+        },
+        '',
+        { hoursRequested: false }
+      );
+      expect(validResult.opening_hours_status).toBe('available');
+      expect(isPlainRecord(validResult.opening_hours)).toBe(true);
     });
   });
 });

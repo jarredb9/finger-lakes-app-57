@@ -11,7 +11,15 @@ import {
   parseTriStateBoolean,
 } from '../winery';
 import { createMockWinery, createMockVisitWithWinery, createMockMapMarkerRpc } from '@/lib/test-utils/fixtures';
-import { Winery, MapMarkerRpc, WineryDbId } from '@/lib/types';
+import {
+  Winery,
+  MapMarkerRpc,
+  WineryDbId,
+  GooglePlaceId,
+  OpeningHours,
+  toGooglePlaceId,
+  toWineryDbId,
+} from '@/lib/types';
 
 describe('standardizeWineryData', () => {
   it('clears existing visits when source explicitly sets user_visited to false', () => {
@@ -1449,5 +1457,236 @@ describe('Winery Type Guards & Invariant Protection (Issue #53 - Red Phase)', ()
         });
       });
     });
+  });
+});
+
+describe('opening_hours_status propagation and openingHours merge guard (Issue #75 / ADR-0015)', () => {
+  function requirePlaceId(raw: string): GooglePlaceId {
+    const id = toGooglePlaceId(raw);
+    if (!id) {
+      throw new Error(`Invalid test GooglePlaceId: ${raw}`);
+    }
+    return id;
+  }
+
+  function requireDbId(raw: number): WineryDbId {
+    const id = toWineryDbId(raw);
+    if (!id) {
+      throw new Error(`Invalid test WineryDbId: ${raw}`);
+    }
+    return id;
+  }
+
+  it('propagates tri-state opening_hours_status and normalizes invalid strings to null', () => {
+    const availableSource = {
+      id: 11,
+      google_place_id: 'ChIJ_hours_available',
+      name: 'Available Hours Winery',
+      latitude: 42.6,
+      longitude: -76.9,
+      enrichment_tier: 'enriched',
+      opening_hours: { weekday_text: ['Mon: 10am-5pm'] },
+      opening_hours_status: 'available',
+      visits: [],
+    };
+    const availableWinery = standardizeWineryData(availableSource);
+    expect(availableWinery?.opening_hours_status).toBe('available');
+    expect(availableWinery?.openingHours?.weekday_text).toEqual(['Mon: 10am-5pm']);
+
+    const unlistedSource = {
+      id: 12,
+      google_place_id: 'ChIJ_hours_unlisted',
+      name: 'Unlisted Hours Winery',
+      latitude: 42.6,
+      longitude: -76.9,
+      enrichment_tier: 'enriched',
+      opening_hours: null,
+      opening_hours_status: 'unlisted',
+      visits: [],
+    };
+    const unlistedWinery = standardizeWineryData(unlistedSource);
+    expect(unlistedWinery?.opening_hours_status).toBe('unlisted');
+    expect(unlistedWinery?.openingHours).toBeNull();
+
+    const basicSource = {
+      id: 13,
+      google_place_id: 'ChIJ_hours_basic',
+      name: 'Basic Hours Winery',
+      latitude: 42.6,
+      longitude: -76.9,
+      enrichment_tier: 'basic',
+      opening_hours: null,
+      opening_hours_status: null,
+    };
+    const basicWinery = standardizeWineryData(basicSource);
+    expect(basicWinery?.opening_hours_status).toBeNull();
+    expect(basicWinery?.openingHours).toBeNull();
+
+    const invalidStatusSource = {
+      id: 14,
+      google_place_id: 'ChIJ_hours_invalid',
+      name: 'Invalid Status Winery',
+      latitude: 42.6,
+      longitude: -76.9,
+      enrichment_tier: 'enriched',
+      opening_hours: null,
+      opening_hours_status: 'invalid-state',
+      visits: [],
+    };
+    const invalidWinery = standardizeWineryData(invalidStatusSource);
+    expect(invalidWinery?.opening_hours_status).toBeNull();
+  });
+
+  it('prevents basic map markers from downgrading resolved available or unlisted status or wiping cached hours', () => {
+    const existingHours: OpeningHours = { weekday_text: ['Mon: 10am-5pm'] };
+    const existingAvailable: Winery = {
+      ...createMockWinery(),
+      id: requirePlaceId('ChIJ_protect_available'),
+      dbId: requireDbId(201),
+      enrichment_tier: 'enriched',
+      openingHours: existingHours,
+      opening_hours_status: 'available',
+    };
+    const incomingBasicForAvailable: MapMarkerRpc = {
+      ...createMockMapMarkerRpc(),
+      id: requireDbId(201),
+      google_place_id: requirePlaceId('ChIJ_protect_available'),
+      enrichment_tier: 'basic',
+      opening_hours: null,
+    };
+    const mergedAvailable = standardizeWineryData(incomingBasicForAvailable, existingAvailable);
+    expect(mergedAvailable?.openingHours).toEqual(existingHours);
+    expect(mergedAvailable?.opening_hours_status).toBe('available');
+
+    const existingUnlisted: Winery = {
+      ...createMockWinery(),
+      id: requirePlaceId('ChIJ_protect_unlisted'),
+      dbId: requireDbId(202),
+      enrichment_tier: 'enriched',
+      openingHours: null,
+      opening_hours_status: 'unlisted',
+    };
+    const incomingBasicForUnlisted = {
+      ...createMockMapMarkerRpc(),
+      id: requireDbId(202),
+      google_place_id: requirePlaceId('ChIJ_protect_unlisted'),
+      enrichment_tier: 'basic',
+      opening_hours: null,
+      opening_hours_status: null,
+    };
+    const mergedUnlisted = standardizeWineryData(incomingBasicForUnlisted, existingUnlisted);
+    expect(mergedUnlisted?.opening_hours_status).toBe('unlisted');
+    expect(mergedUnlisted?.openingHours).toBeNull();
+  });
+
+  it('prevents incoming enriched deadlocked rows lacking unlisted status from wiping valid cached openingHours', () => {
+    const cachedHours: OpeningHours = {
+      weekday_text: ['Sat: 11am-5pm'],
+      periods: [{ open: { day: 6, hour: 11, minute: 0 }, close: { day: 6, hour: 17, minute: 0 } }],
+    };
+    const existing: Winery = {
+      ...createMockWinery(),
+      id: requirePlaceId('ChIJ_merge_wipe_guard'),
+      dbId: requireDbId(203),
+      enrichment_tier: 'enriched',
+      openingHours: cachedHours,
+      opening_hours_status: 'available',
+    };
+
+    const incomingDeadlockedNull = {
+      id: 203,
+      google_place_id: 'ChIJ_merge_wipe_guard',
+      name: existing.name,
+      latitude: existing.latitude,
+      longitude: existing.longitude,
+      enrichment_tier: 'enriched',
+      visits: [],
+      opening_hours: null,
+      opening_hours_status: null,
+    };
+    const mergedNull = standardizeWineryData(incomingDeadlockedNull, existing);
+    expect(mergedNull?.openingHours).toEqual(cachedHours);
+    expect(mergedNull?.opening_hours_status).toBe('available');
+
+    const incomingDeadlockedEmpty = {
+      id: 203,
+      google_place_id: 'ChIJ_merge_wipe_guard',
+      name: existing.name,
+      latitude: existing.latitude,
+      longitude: existing.longitude,
+      enrichment_tier: 'enriched',
+      visits: [],
+      opening_hours: {},
+    };
+    const mergedEmpty = standardizeWineryData(incomingDeadlockedEmpty, existing);
+    expect(mergedEmpty?.openingHours).toEqual(cachedHours);
+    expect(mergedEmpty?.opening_hours_status).toBe('available');
+  });
+
+  it('allows authoritative enriched opening_hours_status unlisted with null hours to clear stale cached openingHours', () => {
+    const existing: Winery = {
+      ...createMockWinery(),
+      id: requirePlaceId('ChIJ_authoritative_unlisted'),
+      dbId: requireDbId(204),
+      enrichment_tier: 'enriched',
+      openingHours: { weekday_text: ['Mon: 10am-5pm'] },
+      opening_hours_status: 'available',
+    };
+
+    const incomingAuthoritativeUnlisted = {
+      id: 204,
+      google_place_id: 'ChIJ_authoritative_unlisted',
+      name: existing.name,
+      latitude: existing.latitude,
+      longitude: existing.longitude,
+      enrichment_tier: 'enriched',
+      visits: [],
+      opening_hours: null,
+      opening_hours_status: 'unlisted',
+    };
+
+    const merged = standardizeWineryData(incomingAuthoritativeUnlisted, existing);
+    expect(merged?.openingHours).toBeNull();
+    expect(merged?.opening_hours_status).toBe('unlisted');
+  });
+
+  it('transitions unlisted to available when valid opening_hours arrive later', () => {
+    const existing: Winery = {
+      ...createMockWinery(),
+      id: requirePlaceId('ChIJ_unlisted_recovery'),
+      dbId: requireDbId(205),
+      enrichment_tier: 'enriched',
+      openingHours: null,
+      opening_hours_status: 'unlisted',
+    };
+
+    const incomingExplicitAvailable = {
+      id: 205,
+      google_place_id: 'ChIJ_unlisted_recovery',
+      name: existing.name,
+      latitude: existing.latitude,
+      longitude: existing.longitude,
+      enrichment_tier: 'enriched',
+      visits: [],
+      opening_hours: { weekday_text: ['Fri: 11am-6pm'] },
+      opening_hours_status: 'available',
+    };
+    const mergedExplicit = standardizeWineryData(incomingExplicitAvailable, existing);
+    expect(mergedExplicit?.openingHours?.weekday_text).toEqual(['Fri: 11am-6pm']);
+    expect(mergedExplicit?.opening_hours_status).toBe('available');
+
+    const incomingInferredAvailable = {
+      id: 205,
+      google_place_id: 'ChIJ_unlisted_recovery',
+      name: existing.name,
+      latitude: existing.latitude,
+      longitude: existing.longitude,
+      enrichment_tier: 'enriched',
+      visits: [],
+      opening_hours: { weekday_text: ['Fri: 11am-6pm'] },
+    };
+    const mergedInferred = standardizeWineryData(incomingInferredAvailable, existing);
+    expect(mergedInferred?.openingHours?.weekday_text).toEqual(['Fri: 11am-6pm']);
+    expect(mergedInferred?.opening_hours_status).toBe('available');
   });
 });
