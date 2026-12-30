@@ -13,6 +13,37 @@ export interface WineryInfoCardProps {
 
 const isTestEnv = typeof process !== "undefined" && process.env.NODE_ENV === "test";
 
+function extractEmailDomain(website?: string | null): string {
+  const fallbackDomain = 'winery.com';
+  if (!website || typeof website !== 'string') {
+    return fallbackDomain;
+  }
+  const trimmed = website.trim();
+  if (!trimmed || /\s/.test(trimmed)) {
+    return fallbackDomain;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    if (/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(trimmed)) {
+      return fallbackDomain;
+    }
+    try {
+      parsed = new URL(`https://${trimmed}`);
+    } catch {
+      return fallbackDomain;
+    }
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return fallbackDomain;
+  }
+  const hostname = parsed.hostname.replace(/^www\./i, '');
+  return hostname.length > 0 && !/\s/.test(hostname) ? hostname : fallbackDomain;
+}
+
 export function WineryInfoCard({ winery, isMobile: propIsMobile, isLoading = false }: WineryInfoCardProps) {
   const [showAllHours, setShowAllHours] = useState(false);
   const [internalIsMobile, setInternalIsMobile] = useState(false);
@@ -29,11 +60,14 @@ export function WineryInfoCard({ winery, isMobile: propIsMobile, isLoading = fal
 
   const isMobile = propIsMobile !== undefined ? propIsMobile : internalIsMobile;
 
-  const getTodaysHours = () => {
-    return getDailyHoursForDate(winery.openingHours);
-  };
-
   const isOpen = isOpenNow(winery.openingHours);
+  const weekdayText = Array.isArray(winery.openingHours?.weekday_text)
+    ? winery.openingHours.weekday_text
+    : [];
+  const hasWeeklyText = weekdayText.length > 0;
+  const todaysHours = getDailyHoursForDate(winery.openingHours);
+  const hasReadableSchedule = hasWeeklyText || todaysHours !== null;
+  const hasAnyDayLabel = weekdayText.some((entry) => isDayForDate(entry));
 
   return (
     <div className="space-y-4 relative z-20">
@@ -65,15 +99,15 @@ export function WineryInfoCard({ winery, isMobile: propIsMobile, isLoading = fal
               </span>
             </div>
           )}
-          {winery.openingHours && (winery.openingHours.weekday_text || winery.openingHours.open_now !== undefined) ? (
+          {hasReadableSchedule ? (
             <div className="flex items-center gap-1 text-xs text-muted-foreground min-w-0">
               <span className="text-[11px] md:text-xs text-muted-foreground truncate leading-tight">
-                {getTodaysHours() || "Hours Unavailable"}
+                {todaysHours || 'Hours Unavailable'}
               </span>
-              {winery.openingHours.weekday_text && winery.openingHours.weekday_text.length > 0 && (
+              {hasWeeklyText && (
                 <div className="relative shrink-0">
-                  <button 
-                    onClick={() => setShowAllHours(!showAllHours)} 
+                  <button
+                    onClick={() => setShowAllHours(!showAllHours)}
                     className="flex items-center justify-center p-1 rounded-full hover:bg-muted/80 text-muted-foreground hover:text-foreground transition-colors"
                     data-testid="hours-toggle"
                     aria-label="Toggle weekly hours"
@@ -81,10 +115,10 @@ export function WineryInfoCard({ winery, isMobile: propIsMobile, isLoading = fal
                     <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-300 ${showAllHours ? 'rotate-180' : ''}`} />
                   </button>
                   {showAllHours && (
-                    <div className={`absolute left-0 w-56 bg-background/95 backdrop-blur-xl border border-border/50 shadow-xl rounded-xl p-3 z-50 ${isMobile ? "bottom-full mb-2" : "top-full mt-2"}`}>
+                    <div className={`absolute left-0 w-56 bg-background/95 backdrop-blur-xl border border-border/50 shadow-xl rounded-xl p-3 z-50 ${isMobile ? 'bottom-full mb-2' : 'top-full mt-2'}`}>
                       <div className="text-[11px] uppercase tracking-wider text-muted-foreground mb-2 font-semibold">Weekly Hours</div>
                       <div className="space-y-1.5">
-                        {winery.openingHours.weekday_text.map((line, index) => {
+                        {weekdayText.map((line, index) => {
                           const colonIndex = line.indexOf(':');
                           let day = line;
                           let time = '';
@@ -96,11 +130,12 @@ export function WineryInfoCard({ winery, isMobile: propIsMobile, isLoading = fal
                             }
                           }
                           const defaultDayNames = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-                          if (day === line && winery.openingHours!.weekday_text!.length === 7 && !winery.openingHours!.weekday_text!.some((l) => isDayForDate(l))) {
+                          const usePositionalFallback = weekdayText.length === 7 && !hasAnyDayLabel;
+                          if (day === line && usePositionalFallback) {
                             day = defaultDayNames[index];
                             time = line;
                           }
-                          const isToday = isDayForDate(day) || (winery.openingHours!.weekday_text!.length === 7 && !winery.openingHours!.weekday_text!.some((l) => isDayForDate(l)) && index === (new Date().getDay() + 6) % 7);
+                          const isToday = isDayForDate(day) || (usePositionalFallback && index === (new Date().getDay() + 6) % 7);
                           return (
                             <div key={index} className={`flex justify-between text-xs ${isToday ? 'font-bold text-foreground' : 'text-muted-foreground'}`}>
                               <span>{day}</span>
@@ -164,8 +199,8 @@ export function WineryInfoCard({ winery, isMobile: propIsMobile, isLoading = fal
               <Globe className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </div>
           )}
-          <a 
-            href={`mailto:info@${winery.website ? new URL(winery.website).hostname.replace('www.', '') : 'winery.com'}`} 
+          <a
+            href={`mailto:info@${extractEmailDomain(winery.website)}`}
             className="w-7.5 h-7.5 sm:w-8 sm:h-8 rounded-full bg-background border border-border/50 hover:bg-muted/80 text-foreground transition-all duration-300 hover:scale-105 active:scale-95 shadow-xs flex items-center justify-center p-1.5 shrink-0"
             title="Email"
           >

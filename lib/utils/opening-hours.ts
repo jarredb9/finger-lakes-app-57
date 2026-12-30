@@ -21,6 +21,21 @@ export function parseTime(point?: OpeningHoursPoint | null): number {
   return NaN;
 }
 
+function isTwentyFourSevenPeriods(openingHours: OpeningHours): boolean {
+  if (!Array.isArray(openingHours.periods) || openingHours.periods.length !== 1) {
+    return false;
+  }
+  const firstPeriod = openingHours.periods[0];
+  if (!firstPeriod?.open || firstPeriod.close) {
+    return false;
+  }
+  return (
+    typeof firstPeriod.open.day === 'number' &&
+    firstPeriod.open.day === 0 &&
+    parseTime(firstPeriod.open) === 0
+  );
+}
+
 /**
  * Determines if a business is currently open based on its OpeningHours periods.
  * Falls back to 'open_now' property if periods are missing (though this may be stale).
@@ -37,15 +52,7 @@ export function isOpenNow(openingHours: OpeningHours | null | undefined): boolea
     const currentTime = currentHours * 100 + currentMinutes; // e.g., 1430 for 2:30 PM
 
     // Check if open 24/7 (single period, day 0, time 0000, no close)
-    const firstPeriod = openingHours.periods[0];
-    if (
-      openingHours.periods.length === 1 &&
-      firstPeriod?.open &&
-      typeof firstPeriod.open.day === 'number' &&
-      firstPeriod.open.day === 0 &&
-      parseTime(firstPeriod.open) === 0 &&
-      !firstPeriod.close
-    ) {
+    if (isTwentyFourSevenPeriods(openingHours)) {
       return true;
     }
 
@@ -219,11 +226,11 @@ export function getDailyHoursForDate(
   targetDate: Date = new Date()
 ): string | null {
   if (!openingHours || typeof openingHours !== 'object') return null;
-  if (!Array.isArray(openingHours.weekday_text) || openingHours.weekday_text.length === 0) {
-    return null;
-  }
   if (!targetDate || !(targetDate instanceof Date) || isNaN(targetDate.getTime())) {
     return null;
+  }
+  if (!Array.isArray(openingHours.weekday_text) || openingHours.weekday_text.length === 0) {
+    return isTwentyFourSevenPeriods(openingHours) ? 'Open 24 hours' : null;
   }
 
   const dayOfWeek = targetDate.getDay(); // 0 = Sun, 1 = Mon, ..., 6 = Sat

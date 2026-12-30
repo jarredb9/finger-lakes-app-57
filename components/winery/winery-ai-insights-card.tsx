@@ -1,31 +1,44 @@
+'use client';
+
 // components/winery/winery-ai-insights-card.tsx
-import { Winery } from "@/lib/types";
-import { Sparkles, AlertTriangle } from "lucide-react";
-import { GeminiDisclosure } from "../GeminiDisclosure";
-import { GoogleAttribution } from "../GoogleAttribution";
+import { Winery } from '@/lib/types';
+import { useWineryStore } from '@/lib/stores/wineryStore';
+import { isRecord } from '@/lib/utils/winery';
+import { Sparkles, AlertTriangle } from 'lucide-react';
+import { GeminiDisclosure } from '../GeminiDisclosure';
+import { GoogleAttribution } from '../GoogleAttribution';
 
 interface WineryAIInsightsCardProps {
   winery: Winery;
   loadingWineryId?: string | null;
 }
 
-export function WineryAIInsightsCard({ winery, loadingWineryId }: WineryAIInsightsCardProps) {
-  const getSummaryText = (summary: unknown): string | null => {
-    if (!summary) return null;
-    if (typeof summary === 'string') return summary;
-    if (typeof summary === 'object' && summary !== null) {
-      const s = summary as Record<string, unknown>;
-      const overview = s.overview as Record<string, unknown> | undefined;
-      return (typeof overview?.text === 'string' ? overview.text : null) || (typeof s.text === 'string' ? s.text : null);
+function getSummaryText(summary: unknown): string | null {
+  if (!summary) return null;
+  if (typeof summary === 'string') return summary;
+  if (isRecord(summary)) {
+    const overview = summary['overview'];
+    if (isRecord(overview) && typeof overview['text'] === 'string') {
+      return overview['text'];
     }
-    return null;
-  };
+    if (typeof summary['text'] === 'string') {
+      return summary['text'];
+    }
+  }
+  return null;
+}
+
+export function WineryAIInsightsCard({ winery, loadingWineryId }: WineryAIInsightsCardProps) {
+  const isAiCooldownPending = useWineryStore((state) => {
+    const expiry = state.pendingAiEnrichment[winery.id];
+    return typeof expiry === 'number' && expiry > Date.now();
+  });
 
   const genSummaryText = getSummaryText(winery.generative_summary);
   const neighSummaryText = getSummaryText(winery.neighborhood_summary);
 
   const isLoading = loadingWineryId === winery.id;
-  const isEnrichmentPending = !winery.enrichment_tier && !genSummaryText;
+  const isEnrichmentPending = (!winery.enrichment_tier || isAiCooldownPending) && !genSummaryText;
   const hasServiceLimitError = 
     winery.enrichment_tier === 'enriched' && 
     !genSummaryText && 

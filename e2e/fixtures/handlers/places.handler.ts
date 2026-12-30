@@ -3,6 +3,26 @@ import { Page } from '@playwright/test';
 import { MapMarkerRpc } from '@/lib/types';
 import { MOCK_MARKERS, markerLat, markerLng } from '../utils/mock-wineries';
 
+const MOCK_WEEKDAY_TEXT: readonly string[] = [
+  'Monday: 10:00 AM – 5:00 PM',
+  'Tuesday: 10:00 AM – 5:00 PM',
+  'Wednesday: 10:00 AM – 5:00 PM',
+  'Thursday: 10:00 AM – 5:00 PM',
+  'Friday: 10:00 AM – 5:00 PM',
+  'Saturday: 10:00 AM – 6:00 PM',
+  'Sunday: 11:00 AM – 5:00 PM',
+];
+
+const MOCK_STRUCTURED_OPENING_HOURS: {
+  open_now: boolean;
+  periods: Array<{ open: { day: number; hour: number; minute: number } }>;
+  weekday_text: string[];
+} = {
+  open_now: true,
+  periods: [{ open: { day: 0, hour: 0, minute: 0 } }],
+  weekday_text: [...MOCK_WEEKDAY_TEXT],
+};
+
 export class PlacesHandler {
   constructor(private page: Page, private markers: MapMarkerRpc[] = MOCK_MARKERS) {}
 
@@ -66,10 +86,15 @@ export class PlacesHandler {
           location: { latitude: marker.latitude, longitude: marker.longitude },
           rating: marker.google_rating,
           userRatingCount: 150,
+          regularOpeningHours: {
+            openNow: true,
+            periods: [{ open: { day: 0, hour: 0, minute: 0 } }],
+            weekdayDescriptions: [...MOCK_WEEKDAY_TEXT],
+          },
           currentOpeningHours: {
             openNow: true,
-            periods: [],
-            weekdayDescriptions: ['Monday: 10:00 AM – 5:00 PM', 'Tuesday: 10:00 AM – 5:00 PM'],
+            periods: [{ open: { day: 0, hour: 0, minute: 0 } }],
+            weekdayDescriptions: [...MOCK_WEEKDAY_TEXT],
           },
           reviews: [
             {
@@ -168,7 +193,7 @@ export class PlacesHandler {
     try {
       const supabaseUrlObj = new URL(supabaseUrl);
       supabaseHost = supabaseUrlObj.host.replace(/\./g, '\\.');
-    } catch (e) {
+    } catch {
       // Fallback
     }
 
@@ -190,6 +215,8 @@ export class PlacesHandler {
           enrichment_tier: 'basic',
           last_enriched_at: null,
           generative_summary: null,
+          opening_hours: null,
+          opening_hours_status: null,
         }));
         return route.fulfill({ status: 200, contentType: 'application/json', headers: commonHeaders, body: JSON.stringify(mockWineries) });
       }
@@ -199,7 +226,7 @@ export class PlacesHandler {
         try {
           const postData = JSON.parse(req.postData() || '{}');
           if (postData.placeId) placeId = postData.placeId;
-        } catch (e) {}
+        } catch {}
 
         const marker = markers.find(m => m.google_place_id === placeId);
         const isWinery2 = placeId === 'ch-67890-mock-winery-2';
@@ -215,6 +242,8 @@ export class PlacesHandler {
           rating: 4.9,
           enrichment_tier: 'enriched',
           last_enriched_at: new Date().toISOString(),
+          opening_hours: MOCK_STRUCTURED_OPENING_HOURS,
+          opening_hours_status: 'available',
           generative_summary: 'This winery has been enriched with AI insights. It features award-winning Rieslings and a stunning lake view.',
           neighborhood_summary: 'The surrounding area is known for its rolling hills and proximity to Seneca Lake.',
           allows_dogs: isUnknownWinery ? null : true,
