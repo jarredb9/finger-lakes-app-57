@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # Tri-State Operational Hours Status and Non-Blocking AI Enrichment
