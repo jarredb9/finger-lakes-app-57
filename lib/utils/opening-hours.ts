@@ -219,6 +219,7 @@ export function extractHours(line: string): string | null {
  * Retrieves the daily hours string for a specific date from OpeningHours.
  * Supports full day names ("Monday"), 3-letter abbreviations ("Mon"), day ranges ("Mon-Fri"),
  * positional fallback ONLY when weekday_text has exactly 7 entries,
+ * 24/7 periods-only synthesis ("Open 24 hours") when weekday_text is absent or empty,
  * and safe extraction of hours without throwing runtime TypeErrors.
  */
 export function getDailyHoursForDate(

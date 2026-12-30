@@ -172,6 +172,27 @@ describe('WineryAIInsightsCard', () => {
       expect(screen.getByText('Existing summary preserved during refresh.')).toBeInTheDocument();
     });
 
+    it('treats whitespace-only generative_summary as empty so pendingAiEnrichment still renders loading skeleton', () => {
+      const wineryId = requirePlaceId('ChIJ_whitespace_summary_pending');
+      useWineryStore.setState({
+        pendingAiEnrichment: { [wineryId]: Date.now() + 60_000 },
+      });
+
+      const winery = createMockWinery({
+        id: wineryId,
+        enrichment_tier: 'enriched',
+        generative_summary: '   ',
+        primary_photo_reference: 'places/photo/123',
+      });
+
+      const { container } = render(
+        <WineryAIInsightsCard winery={winery} loadingWineryId={null} />
+      );
+
+      expect(container.querySelector('.stable-gemini-container')).toHaveAttribute('data-state', 'loading');
+      expect(screen.queryByTestId('gemini-summary')).not.toBeInTheDocument();
+    });
+
     it('isolates pendingAiEnrichment entries to matching winery IDs only', () => {
       const otherId = requirePlaceId('ChIJ_other_winery_pending');
       const unrelatedId = requirePlaceId('ChIJ_unrelated_winery');

@@ -234,17 +234,19 @@ describe('WineryInfoCard', () => {
       expect(screen.queryByTestId('hours-toggle')).not.toBeInTheDocument();
     });
 
-    it('does not throw when winery.website is a bare hostname lacking a protocol', () => {
+    it('normalizes bare hostname websites to https hrefs without throwing', () => {
       const bareHostWinery = createMockWinery({
         openingHours: null,
         website: 'drfrankwines.com',
       });
 
       expect(() => render(<WineryInfoCard winery={bareHostWinery} isLoading={false} />)).not.toThrow();
-      expect(screen.getByTitle('Email')).toHaveAttribute('href', expect.stringMatching(/^mailto:info@[^\s]+$/));
+      expect(screen.getByTitle('Email')).toHaveAttribute('href', 'mailto:info@drfrankwines.com');
+      expect(screen.getByTestId('schedule-fallback-website')).toHaveAttribute('href', 'https://drfrankwines.com');
+      expect(screen.getByTitle('Website')).toHaveAttribute('href', 'https://drfrankwines.com');
     });
 
-    it('does not throw when winery.website is an unparseable URL string and falls back to winery.com', () => {
+    it('suppresses invalid website hrefs and falls back email domain to winery.com without throwing', () => {
       const invalidUrlWinery = createMockWinery({
         openingHours: null,
         website: 'not a valid url',
@@ -252,6 +254,20 @@ describe('WineryInfoCard', () => {
 
       expect(() => render(<WineryInfoCard winery={invalidUrlWinery} isLoading={false} />)).not.toThrow();
       expect(screen.getByTitle('Email')).toHaveAttribute('href', 'mailto:info@winery.com');
+      expect(screen.queryByTestId('schedule-fallback-website')).not.toBeInTheDocument();
+      expect(screen.queryByTitle('Website')).not.toBeInTheDocument();
+    });
+
+    it('blocks non-http(s) website protocols such as javascript: URIs across all website links', () => {
+      const unsafeSchemeWinery = createMockWinery({
+        openingHours: null,
+        website: 'javascript:alert(1)',
+      });
+
+      expect(() => render(<WineryInfoCard winery={unsafeSchemeWinery} isLoading={false} />)).not.toThrow();
+      expect(screen.getByTitle('Email')).toHaveAttribute('href', 'mailto:info@winery.com');
+      expect(screen.queryByTestId('schedule-fallback-website')).not.toBeInTheDocument();
+      expect(screen.queryByTitle('Website')).not.toBeInTheDocument();
     });
   });
 });

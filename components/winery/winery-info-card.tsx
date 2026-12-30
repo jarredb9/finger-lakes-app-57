@@ -13,35 +13,64 @@ export interface WineryInfoCardProps {
 
 const isTestEnv = typeof process !== "undefined" && process.env.NODE_ENV === "test";
 
-function extractEmailDomain(website?: string | null): string {
-  const fallbackDomain = 'winery.com';
+interface NormalizedWebsite {
+  href: string;
+  hostname: string;
+}
+
+function parseWebsiteUrl(website?: string | null): NormalizedWebsite | null {
   if (!website || typeof website !== 'string') {
-    return fallbackDomain;
+    return null;
   }
   const trimmed = website.trim();
   if (!trimmed || /\s/.test(trimmed)) {
-    return fallbackDomain;
+    return null;
   }
 
+  let href = trimmed;
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
     if (/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(trimmed)) {
-      return fallbackDomain;
+      return null;
     }
+    href = `https://${trimmed}`;
     try {
-      parsed = new URL(`https://${trimmed}`);
+      parsed = new URL(href);
     } catch {
-      return fallbackDomain;
+      return null;
     }
   }
 
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return fallbackDomain;
+    return null;
   }
   const hostname = parsed.hostname.replace(/^www\./i, '');
-  return hostname.length > 0 && !/\s/.test(hostname) ? hostname : fallbackDomain;
+  if (hostname.length === 0 || /\s/.test(hostname)) {
+    return null;
+  }
+  return { href, hostname };
+}
+
+function getStatusIndicatorClass(isOpen: boolean | null): string {
+  if (isOpen === true) {
+    return 'bg-green-500';
+  }
+  if (isOpen === false) {
+    return 'bg-red-500';
+  }
+  return 'bg-muted-foreground';
+}
+
+function getStatusLabel(isOpen: boolean | null): string {
+  if (isOpen === true) {
+    return 'Open Now';
+  }
+  if (isOpen === false) {
+    return 'Closed';
+  }
+  return 'Hours Unavailable';
 }
 
 export function WineryInfoCard({ winery, isMobile: propIsMobile, isLoading = false }: WineryInfoCardProps) {
@@ -68,6 +97,10 @@ export function WineryInfoCard({ winery, isMobile: propIsMobile, isLoading = fal
   const todaysHours = getDailyHoursForDate(winery.openingHours);
   const hasReadableSchedule = hasWeeklyText || todaysHours !== null;
   const hasAnyDayLabel = weekdayText.some((entry) => isDayForDate(entry));
+  const normalizedWebsite = parseWebsiteUrl(winery.website);
+  const safeWebsiteHref = normalizedWebsite?.href ?? null;
+  const emailDomain = normalizedWebsite?.hostname ?? 'winery.com';
+  const showWebsiteFallback = !hasReadableSchedule && !isLoading && safeWebsiteHref !== null;
 
   return (
     <div className="space-y-4 relative z-20">
@@ -81,25 +114,15 @@ export function WineryInfoCard({ winery, isMobile: propIsMobile, isLoading = fal
               <span className="relative flex h-2.5 w-2.5 shrink-0">
                 {isOpen && <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75"></span>}
                 <span
-                  className={`relative inline-flex rounded-full h-2.5 w-2.5 ${
-                    isOpen === true
-                      ? "bg-green-500"
-                      : isOpen === false
-                      ? "bg-red-500"
-                      : "bg-muted-foreground"
-                  }`}
+                  className={`relative inline-flex rounded-full h-2.5 w-2.5 ${getStatusIndicatorClass(isOpen)}`}
                 ></span>
               </span>
               <span className="uppercase tracking-wide text-foreground truncate">
-                {isOpen === true
-                  ? "Open Now"
-                  : isOpen === false
-                  ? "Closed"
-                  : "Hours Unavailable"}
+                {getStatusLabel(isOpen)}
               </span>
             </div>
           )}
-          {hasReadableSchedule ? (
+          {hasReadableSchedule && (
             <div className="flex items-center gap-1 text-xs text-muted-foreground min-w-0">
               <span className="text-[11px] md:text-xs text-muted-foreground truncate leading-tight">
                 {todaysHours || 'Hours Unavailable'}
@@ -149,10 +172,11 @@ export function WineryInfoCard({ winery, isMobile: propIsMobile, isLoading = fal
                 </div>
               )}
             </div>
-          ) : !isLoading && winery.website ? (
+          )}
+          {showWebsiteFallback && (
             <div className="flex items-center gap-1 text-xs text-muted-foreground min-w-0">
               <a
-                href={winery.website}
+                href={safeWebsiteHref}
                 target="_blank"
                 rel="noopener noreferrer"
                 data-testid="schedule-fallback-website"
@@ -161,7 +185,7 @@ export function WineryInfoCard({ winery, isMobile: propIsMobile, isLoading = fal
                 Visit website for hours &rarr;
               </a>
             </div>
-          ) : null}
+          )}
         </div>
 
         {/* Divider */}
@@ -183,16 +207,16 @@ export function WineryInfoCard({ winery, isMobile: propIsMobile, isLoading = fal
               <Phone className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </div>
           )}
-          {winery.website ? (
+          {safeWebsiteHref ? (
             <a 
-              href={winery.website} 
+              href={safeWebsiteHref} 
               target="_blank" 
               rel="noopener noreferrer" 
               className="w-7.5 h-7.5 sm:w-8 sm:h-8 rounded-full bg-background border border-border/50 hover:bg-muted/80 text-foreground transition-all duration-300 hover:scale-105 active:scale-95 shadow-xs flex items-center justify-center p-1.5 shrink-0"
               title="Website"
             >
               <Globe className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-              <span className="sr-only" {...(isTestEnv ? { href: winery.website } : {})}>Visit Website</span>
+              <span className="sr-only" {...(isTestEnv ? { href: safeWebsiteHref } : {})}>Visit Website</span>
             </a>
           ) : (
             <div className="w-7.5 h-7.5 sm:w-8 sm:h-8 rounded-full bg-muted/20 border border-border/20 text-muted-foreground/30 opacity-50 flex items-center justify-center p-1.5 cursor-not-allowed shrink-0">
@@ -200,7 +224,7 @@ export function WineryInfoCard({ winery, isMobile: propIsMobile, isLoading = fal
             </div>
           )}
           <a
-            href={`mailto:info@${extractEmailDomain(winery.website)}`}
+            href={`mailto:info@${emailDomain}`}
             className="w-7.5 h-7.5 sm:w-8 sm:h-8 rounded-full bg-background border border-border/50 hover:bg-muted/80 text-foreground transition-all duration-300 hover:scale-105 active:scale-95 shadow-xs flex items-center justify-center p-1.5 shrink-0"
             title="Email"
           >

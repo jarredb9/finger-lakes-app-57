@@ -15,17 +15,35 @@ interface WineryAIInsightsCardProps {
 
 function getSummaryText(summary: unknown): string | null {
   if (!summary) return null;
-  if (typeof summary === 'string') return summary;
+  if (typeof summary === 'string') {
+    const trimmed = summary.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
   if (isRecord(summary)) {
     const overview = summary['overview'];
     if (isRecord(overview) && typeof overview['text'] === 'string') {
-      return overview['text'];
+      const trimmed = overview['text'].trim();
+      return trimmed.length > 0 ? trimmed : null;
     }
     if (typeof summary['text'] === 'string') {
-      return summary['text'];
+      const trimmed = summary['text'].trim();
+      return trimmed.length > 0 ? trimmed : null;
     }
   }
   return null;
+}
+
+function getContainerState(
+  isLoadingOrPending: boolean,
+  hasServiceLimitError: boolean
+): 'loading' | 'error' | 'ready' {
+  if (isLoadingOrPending) {
+    return 'loading';
+  }
+  if (hasServiceLimitError) {
+    return 'error';
+  }
+  return 'ready';
 }
 
 export function WineryAIInsightsCard({ winery, loadingWineryId }: WineryAIInsightsCardProps) {
@@ -39,46 +57,66 @@ export function WineryAIInsightsCard({ winery, loadingWineryId }: WineryAIInsigh
 
   const isLoading = loadingWineryId === winery.id;
   const isEnrichmentPending = (!winery.enrichment_tier || isAiCooldownPending) && !genSummaryText;
-  const hasServiceLimitError = 
-    winery.enrichment_tier === 'enriched' && 
-    !genSummaryText && 
+  const hasServiceLimitError =
+    winery.enrichment_tier === 'enriched' &&
+    !genSummaryText &&
     !winery.primary_photo_reference;
+  const isLoadingOrPending = isLoading || isEnrichmentPending;
+  const containerState = getContainerState(isLoadingOrPending, hasServiceLimitError);
+
+  const renderInsightBody = () => {
+    if (isLoadingOrPending) {
+      return (
+        <div className="space-y-2 p-3.5 rounded-lg border border-dashed animate-pulse">
+          <div className="h-4 bg-muted rounded w-1/4" />
+          <div className="h-3 bg-muted rounded w-full" />
+          <div className="h-3 bg-muted rounded w-5/6" />
+        </div>
+      );
+    }
+
+    if (hasServiceLimitError) {
+      return (
+        <div className="p-3.5 bg-yellow-50 dark:bg-yellow-950/20 text-yellow-800 dark:text-yellow-200 border border-yellow-200 dark:border-yellow-900/50 rounded-lg text-xs flex items-center gap-2">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-yellow-600" />
+          <span>Service Limited: Rich details and AI summaries are currently unavailable.</span>
+        </div>
+      );
+    }
+
+    if (genSummaryText) {
+      return (
+        <div
+          data-testid="gemini-summary"
+          className="relative p-4 rounded-xl bg-gradient-to-r from-purple-500/10 to-indigo-500/10 border border-purple-500/20 space-y-2"
+        >
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5 text-purple-600 dark:text-purple-400 font-semibold text-xs">
+              <Sparkles className="w-3.5 h-3.5 fill-purple-600/10 animate-pulse" />
+              <span>Gemini Insight</span>
+            </div>
+            <GeminiDisclosure />
+          </div>
+          <p className="text-xs leading-relaxed text-foreground">{genSummaryText}</p>
+        </div>
+      );
+    }
+
+    return (
+      <p className="text-xs text-muted-foreground p-4 text-center border rounded-xl border-dashed">
+        No AI summaries generated yet.
+      </p>
+    );
+  };
 
   return (
     <div className="space-y-3">
       {/* Stable Gemini Insight Container */}
-      <div 
-        className="stable-gemini-container" 
-        data-state={isLoading || isEnrichmentPending ? "loading" : (hasServiceLimitError ? "error" : "ready")}
+      <div
+        className="stable-gemini-container"
+        data-state={containerState}
       >
-        {isLoading || isEnrichmentPending ? (
-          <div className="space-y-2 p-3.5 rounded-lg border border-dashed animate-pulse">
-            <div className="h-4 bg-muted rounded w-1/4" />
-            <div className="h-3 bg-muted rounded w-full" />
-            <div className="h-3 bg-muted rounded w-5/6" />
-          </div>
-        ) : hasServiceLimitError ? (
-          <div className="p-3.5 bg-yellow-50 dark:bg-yellow-950/20 text-yellow-800 dark:text-yellow-200 border border-yellow-200 dark:border-yellow-900/50 rounded-lg text-xs flex items-center gap-2">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-yellow-600" />
-            <span>Service Limited: Rich details and AI summaries are currently unavailable.</span>
-          </div>
-        ) : genSummaryText ? (
-          <div 
-            data-testid="gemini-summary"
-            className="relative p-4 rounded-xl bg-gradient-to-r from-purple-500/10 to-indigo-500/10 border border-purple-500/20 space-y-2"
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5 text-purple-600 dark:text-purple-400 font-semibold text-xs">
-                <Sparkles className="w-3.5 h-3.5 fill-purple-600/10 animate-pulse" />
-                <span>Gemini Insight</span>
-              </div>
-              <GeminiDisclosure />
-            </div>
-            <p className="text-xs leading-relaxed text-foreground">{genSummaryText}</p>
-          </div>
-        ) : (
-          <p className="text-xs text-muted-foreground p-4 text-center border rounded-xl border-dashed">No AI summaries generated yet.</p>
-        )}
+        {renderInsightBody()}
       </div>
 
       {neighSummaryText && (
