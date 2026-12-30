@@ -74,6 +74,7 @@ const PENDING_AI_POLL_DELAYS_MS: readonly number[] = [4_000, 10_000, 20_000];
 const inFlightRevalidations = new Set<string>();
 const inFlightForegroundDetails = new Map<string, Promise<Winery | null>>();
 const pendingAiPollTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const pendingAiExpiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 let storeResetEpoch = 0;
 
 function hasResolvedOpeningHours(
@@ -131,11 +132,23 @@ function clearPendingAiPollTimer(placeId: string): void {
   }
 }
 
-function clearAllPendingAiPollTimers(): void {
+function clearPendingAiExpiryTimer(placeId: string): void {
+  const timerId = pendingAiExpiryTimers.get(placeId);
+  if (timerId !== undefined) {
+    clearTimeout(timerId);
+    pendingAiExpiryTimers.delete(placeId);
+  }
+}
+
+function clearAllPendingAiTimers(): void {
   for (const timerId of pendingAiPollTimers.values()) {
     clearTimeout(timerId);
   }
   pendingAiPollTimers.clear();
+  for (const timerId of pendingAiExpiryTimers.values()) {
+    clearTimeout(timerId);
+  }
+  pendingAiExpiryTimers.clear();
 }
 
 const sanitizeWineryForCache = (winery: Winery): Winery => {
@@ -282,17 +295,9 @@ export const useWineryStore = createWithEqualityFn<WineryState>()(
         const canonicalId =
           existing?.id && !/^\d+$/.test(existing.id) ? existing.id : String(placeId);
 
-        const setPendingAiEnrichment = (targetId: string): void => {
-          set((state) => ({
-            pendingAiEnrichment: {
-              ...state.pendingAiEnrichment,
-              [targetId]: Date.now() + PENDING_AI_COOLDOWN_MS,
-            },
-          }));
-        };
-
         const clearPendingAiEnrichment = (targetId: string): void => {
           clearPendingAiPollTimer(targetId);
+          clearPendingAiExpiryTimer(targetId);
           set((state) => {
             if (!(targetId in state.pendingAiEnrichment)) {
               return {};
@@ -304,6 +309,24 @@ export const useWineryStore = createWithEqualityFn<WineryState>()(
               pendingAiEnrichment: Object.fromEntries(nextEntries),
             };
           });
+        };
+
+        const setPendingAiEnrichment = (targetId: string): void => {
+          clearPendingAiExpiryTimer(targetId);
+          const expiryEpoch = storeResetEpoch;
+          set((state) => ({
+            pendingAiEnrichment: {
+              ...state.pendingAiEnrichment,
+              [targetId]: Date.now() + PENDING_AI_COOLDOWN_MS,
+            },
+          }));
+          const expiryTimerId = setTimeout(() => {
+            pendingAiExpiryTimers.delete(targetId);
+            if (expiryEpoch === storeResetEpoch) {
+              clearPendingAiEnrichment(targetId);
+            }
+          }, PENDING_AI_COOLDOWN_MS);
+          pendingAiExpiryTimers.set(targetId, expiryTimerId);
         };
 
         const schedulePendingAiPolls = (
@@ -463,6 +486,7 @@ export const useWineryStore = createWithEqualityFn<WineryState>()(
         }
 
         const workRef: { current: Promise<Winery | null> | null } = { current: null };
+        let isSettled = false;
 
         const clearLoadingIfCurrent = (): void => {
           set((state) => (state.loadingWineryId === placeId ? { loadingWineryId: null } : {}));
@@ -614,6 +638,7 @@ export const useWineryStore = createWithEqualityFn<WineryState>()(
           } catch (error) {
             console.error('Details fetch failed:', error);
           } finally {
+            isSettled = true;
             clearLoadingIfCurrent();
             if (workRef.current !== null && inFlightForegroundDetails.get(canonicalId) === workRef.current) {
               inFlightForegroundDetails.delete(canonicalId);
@@ -623,8 +648,10 @@ export const useWineryStore = createWithEqualityFn<WineryState>()(
           return standardizedDb || existing || null;
         })();
 
-        workRef.current = workPromise;
-        inFlightForegroundDetails.set(canonicalId, workPromise);
+        if (!isSettled) {
+          workRef.current = workPromise;
+          inFlightForegroundDetails.set(canonicalId, workPromise);
+        }
         return workPromise;
       },
 
@@ -1030,7 +1057,7 @@ export const useWineryStore = createWithEqualityFn<WineryState>()(
 
       reset: () => {
         storeResetEpoch += 1;
-        clearAllPendingAiPollTimers();
+        clearAllPendingAiTimers();
         inFlightForegroundDetails.clear();
         inFlightRevalidations.clear();
         set({

@@ -1,5 +1,6 @@
 import { createMockWinery, createMockVisit } from '@/lib/test-utils/fixtures';
 import { Winery, WineryDbId, GooglePlaceId, toGooglePlaceId, toWineryDbId } from '@/lib/types';
+import { createClient } from '@/utils/supabase/client';
 import { useWineryStore } from '../wineryStore';
 
 const mockRpc = jest.fn().mockResolvedValue({ data: [], error: null });
@@ -1107,5 +1108,53 @@ describe('WineryUIStore: Operational Hours Auto-Healing, Unlisted No-Loop & Fore
     });
     await promiseB;
     expect(useWineryStore.getState().loadingWineryId).toBeNull();
+  });
+
+  it('does not wedge inFlightForegroundDetails when ensureWineryDetails throws synchronously before the first await', async () => {
+    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const syncFailId = requirePlaceId('ChIJ_sync_throw_recovery');
+    useWineryStore.setState({
+      persistentWineries: [
+        {
+          ...createMockWinery(),
+          id: syncFailId,
+          dbId: requireDbId(410),
+          enrichment_tier: 'basic',
+          openingHours: null,
+        },
+      ],
+    });
+
+    jest.mocked(createClient).mockImplementationOnce(() => {
+      throw new Error('Synchronous Supabase init error');
+    });
+
+    try {
+      const firstResult = await useWineryStore.getState().ensureWineryDetails(syncFailId);
+      expect(firstResult?.id).toBe(syncFailId);
+      expect(useWineryStore.getState().loadingWineryId).toBeNull();
+
+      mockRpc.mockResolvedValueOnce({ data: [], error: null });
+      mockInvoke.mockResolvedValueOnce({
+        data: {
+          id: 410,
+          google_place_id: 'ChIJ_sync_throw_recovery',
+          name: 'Recovered Winery',
+          latitude: 42.6,
+          longitude: -76.9,
+          enrichment_tier: 'enriched',
+          opening_hours: { weekday_text: ['Fri: 11am-6pm'] },
+          opening_hours_status: 'available',
+        },
+        error: null,
+      });
+
+      const recovered = await useWineryStore.getState().ensureWineryDetails(syncFailId);
+      expect(mockInvoke).toHaveBeenCalledTimes(1);
+      expect(recovered?.opening_hours_status).toBe('available');
+      expect(recovered?.openingHours?.weekday_text).toEqual(['Fri: 11am-6pm']);
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
   });
 });

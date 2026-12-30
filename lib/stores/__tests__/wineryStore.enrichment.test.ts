@@ -1254,5 +1254,77 @@ describe('WineryDataStore', () => {
       await jest.advanceTimersByTimeAsync(25_000);
       expect(resetPollCalls).toBe(0);
     });
+
+    it('reactively evicts pendingAiEnrichment at 60s TTL expiry when background Gemini fails without requiring another fetch', async () => {
+      const placeId = requirePlaceId('ChIJ_pending_ttl_evict');
+
+      mockRpc.mockImplementation((fnName: string) => {
+        if (fnName === 'get_winery_details_by_id') {
+          return Promise.resolve({
+            data: [
+              {
+                id: 505,
+                google_place_id: 'ChIJ_pending_ttl_evict',
+                name: 'TTL Eviction Winery',
+                latitude: 42.6,
+                longitude: -76.9,
+                enrichment_tier: 'enriched',
+                opening_hours: { weekday_text: ['Mon: 10am-5pm'] },
+                opening_hours_status: 'available',
+                reviews: [],
+                user_rating_count: 10,
+                generative_summary: null,
+                vibe_tags: [],
+                last_enriched_at: null,
+                visits: [],
+              },
+            ],
+            error: null,
+          });
+        }
+        return Promise.resolve({ data: null, error: null });
+      });
+
+      mockInvoke.mockResolvedValueOnce({
+        data: {
+          id: 505,
+          google_place_id: 'ChIJ_pending_ttl_evict',
+          name: 'TTL Eviction Winery',
+          latitude: 42.6,
+          longitude: -76.9,
+          enrichment_tier: 'enriched',
+          opening_hours: { weekday_text: ['Mon: 10am-5pm'] },
+          opening_hours_status: 'available',
+          reviews: [],
+          user_rating_count: 10,
+          generative_summary: null,
+          vibe_tags: [],
+          last_enriched_at: null,
+          ai_enrichment_pending: true,
+        },
+        error: null,
+      });
+
+      const observedPendingStates: Array<boolean> = [];
+      const unsubscribe = useWineryStore.subscribe((state) => {
+        observedPendingStates.push('ChIJ_pending_ttl_evict' in state.pendingAiEnrichment);
+      });
+
+      try {
+        await useWineryStore.getState().ensureWineryDetails(placeId);
+        expect(useWineryStore.getState().pendingAiEnrichment['ChIJ_pending_ttl_evict']).toBeDefined();
+
+        // Advance past all 3 bounded DB polls (20s) up to just before 60s expiry
+        await jest.advanceTimersByTimeAsync(59_999);
+        expect(useWineryStore.getState().pendingAiEnrichment['ChIJ_pending_ttl_evict']).toBeDefined();
+
+        // Cross the 60s TTL boundary — store must reactively prune the key and notify subscribers
+        await jest.advanceTimersByTimeAsync(1);
+        expect(useWineryStore.getState().pendingAiEnrichment['ChIJ_pending_ttl_evict']).toBeUndefined();
+        expect(observedPendingStates[observedPendingStates.length - 1]).toBe(false);
+      } finally {
+        unsubscribe();
+      }
+    });
   });
 });

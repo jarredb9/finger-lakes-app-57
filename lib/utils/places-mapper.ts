@@ -248,12 +248,12 @@ export function mapSdkPlaceToV1Place(
   }
 
   const displayName = place['displayName'];
-  const displayNameText =
-    typeof displayName === 'string'
-      ? displayName
-      : isObjectLike(displayName) && typeof displayName['text'] === 'string'
-        ? displayName['text']
-        : '';
+  let displayNameText = '';
+  if (typeof displayName === 'string') {
+    displayNameText = displayName;
+  } else if (isObjectLike(displayName) && typeof displayName['text'] === 'string') {
+    displayNameText = displayName['text'];
+  }
 
   const name = displayNameText || readStringProp(place, 'name') || fallbackText || '';
 
@@ -271,8 +271,12 @@ export function mapSdkPlaceToV1Place(
   const hoursRequested = options?.hoursRequested ?? true;
   const rawHours = place['regularOpeningHours'] ?? place['opening_hours'];
   const openingHours = serializeSdkOpeningHours(rawHours);
-  const openingHoursStatus: OpeningHoursStatus | null =
-    openingHours !== null ? 'available' : hoursRequested ? 'unlisted' : null;
+  let openingHoursStatus: OpeningHoursStatus | null = null;
+  if (openingHours !== null) {
+    openingHoursStatus = 'available';
+  } else if (hoursRequested) {
+    openingHoursStatus = 'unlisted';
+  }
 
   const v1Place: Record<string, unknown> = {
     google_place_id: place['id'] ?? place['place_id'],
