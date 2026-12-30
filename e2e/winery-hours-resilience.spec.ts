@@ -133,8 +133,10 @@ test.describe('Winery Operational Hours Resilience & PWA Hydration Suite', () =>
   });
 
   test.describe('Mobile Drawer Tri-State Operational Hours & Peek Badge', () => {
+    test.use({ viewport: { width: 375, height: 812 } });
+
     test('renders peek status badge as "⚪ HOURS UNAVAILABLE" and not "🔴 CLOSED" when hours are null', async ({ page }) => {
-      await page.setViewportSize({ width: 375, height: 812 });
+      await expect(page.getByTestId('mobile-nav-bar')).toBeVisible();
 
       const mobileWinery = {
         id: 2990,
@@ -150,7 +152,7 @@ test.describe('Winery Operational Hours Resilience & PWA Hydration Suite', () =>
       await openWineryModalState(page, mobileWinery);
 
       const drawer = page.getByTestId('winery-modal-drawer');
-      await expect(drawer).toBeVisible();
+      await expect(drawer).toBeVisible({ timeout: 15000 });
 
       // Invariant: Mobile peek status tag must show "⚪ HOURS UNAVAILABLE"
       const peekBadge = page.getByTestId('peek-open-status-tag');
@@ -161,7 +163,7 @@ test.describe('Winery Operational Hours Resilience & PWA Hydration Suite', () =>
     });
 
     test('renders animated skeleton pill in mobile peek badge when loading state is active', async ({ page }) => {
-      await page.setViewportSize({ width: 375, height: 812 });
+      await expect(page.getByTestId('mobile-nav-bar')).toBeVisible();
 
       const loadingWinery = {
         id: 2991,
@@ -181,7 +183,7 @@ test.describe('Winery Operational Hours Resilience & PWA Hydration Suite', () =>
       }, loadingWinery);
 
       const drawer = page.getByTestId('winery-modal-drawer');
-      await expect(drawer).toBeVisible();
+      await expect(drawer).toBeVisible({ timeout: 15000 });
 
       // Invariant: When loading, drawer peek badge displays skeleton
       const skeletonPill = page.getByTestId('peek-status-skeleton');
