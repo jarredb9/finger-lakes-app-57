@@ -85,17 +85,17 @@
 
 ## Phase 4: UI Schedule & Pending-AI Hardening, E2E Verification & Documentation (Strict TDD)
 
-- [ ] Task: Write failing unit tests and Playwright E2E tests for 24/7 periods, unlisted/partial-hours fallbacks, pending-AI skeleton, and auto-heal transitions (TDD Red phase)
-    - [ ] Add unit test in `lib/utils/__tests__/opening-hours.test.ts` asserting `getDailyHoursForDate` returns `"Open 24 hours"` for 24/7 `periods`-only schedules lacking `weekday_text`.
-    - [ ] Add unit tests in `components/winery/__tests__/winery-info-card.test.tsx` asserting:
+- [x] Task: Write failing unit tests and Playwright E2E tests for 24/7 periods, unlisted/partial-hours fallbacks, pending-AI skeleton, and auto-heal transitions (TDD Red phase) [commit: f4e425e]
+    - [x] Add unit test in `lib/utils/__tests__/opening-hours.test.ts` asserting `getDailyHoursForDate` returns `"Open 24 hours"` for 24/7 `periods`-only schedules lacking `weekday_text`.
+    - [x] Add unit tests in `components/winery/__tests__/winery-info-card.test.tsx` asserting:
         - Confirmed `opening_hours_status: 'unlisted'` wineries and partial `openingHours` objects lacking readable `weekday_text` (e.g., `{ open_now: false }`) render `"Hours Unavailable"` alongside `schedule-fallback-website` when `website` is present.
         - 24/7 `periods`-only schedules render `"Open Now"` and `"Open 24 hours"` without rendering a contradictory website fallback link.
         - Malformed `winery.website` strings lacking a protocol do not throw inside `WineryInfoCard`.
-    - [ ] Add unit test in `components/winery/__tests__/winery-ai-insights-card.test.tsx` asserting a winery with active `pendingAiEnrichment` renders its loading skeleton rather than `"No AI summaries generated yet."` or `"Service Limited"` (even when `primary_photo_reference` is `null`).
-    - [ ] Expand `e2e/winery-hours-resilience.spec.ts` (updating `e2e/fixtures/handlers/places.handler.ts` mock payloads as needed) to cover:
+    - [x] Add unit test in `components/winery/__tests__/winery-ai-insights-card.test.tsx` asserting a winery with active `pendingAiEnrichment` renders its loading skeleton rather than `"No AI summaries generated yet."` or `"Service Limited"` (even when `primary_photo_reference` is `null`).
+    - [x] Expand `e2e/winery-hours-resilience.spec.ts` (updating `e2e/fixtures/handlers/places.handler.ts` mock payloads as needed) to cover:
         - Confirmed `'unlisted'` enriched winery (Hunt Country Vineyards fixture) displaying `"Hours Unavailable"` + website fallback link without defaulting to `"Closed"` and without triggering redundant `get-winery-details` calls on reopen.
         - Legacy deadlocked enriched winery (`opening_hours: null`, `opening_hours_status: null`) invoking `get-winery-details` auto-healing and transitioning dynamically to `"Open Now"` / weekly hours.
-    - [ ] Execute `./scripts/containers/run-jest-container.sh lib/utils/__tests__/opening-hours.test.ts components/winery/__tests__/winery-info-card.test.tsx components/winery/__tests__/winery-ai-insights-card.test.tsx` and `./scripts/containers/run-e2e-container.sh webkit e2e/winery-hours-resilience.spec.ts` and confirm expected failures (Red).
+    - [x] Execute `./scripts/containers/run-jest-container.sh lib/utils/__tests__/opening-hours.test.ts components/winery/__tests__/winery-info-card.test.tsx components/winery/__tests__/winery-ai-insights-card.test.tsx` and `./scripts/containers/run-e2e-container.sh webkit e2e/winery-hours-resilience.spec.ts` and confirm expected failures (Red).
 - [ ] Task: Harden `opening-hours.ts`, `WineryInfoCard`, and `WineryAIInsightsCard` (TDD Green phase)
     - [ ] Update `getDailyHoursForDate` in `lib/utils/opening-hours.ts` to return `"Open 24 hours"` for 24/7 `periods`-only schedules.
     - [ ] Update `components/winery/winery-info-card.tsx` to preserve `isOpenNow` status authority, require readable daily hours or non-empty `weekday_text` before suppressing `schedule-fallback-website`, and guard `new URL(winery.website)`.
