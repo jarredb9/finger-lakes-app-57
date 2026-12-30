@@ -96,12 +96,12 @@
         - Confirmed `'unlisted'` enriched winery (Hunt Country Vineyards fixture) displaying `"Hours Unavailable"` + website fallback link without defaulting to `"Closed"` and without triggering redundant `get-winery-details` calls on reopen.
         - Legacy deadlocked enriched winery (`opening_hours: null`, `opening_hours_status: null`) invoking `get-winery-details` auto-healing and transitioning dynamically to `"Open Now"` / weekly hours.
     - [x] Execute `./scripts/containers/run-jest-container.sh lib/utils/__tests__/opening-hours.test.ts components/winery/__tests__/winery-info-card.test.tsx components/winery/__tests__/winery-ai-insights-card.test.tsx` and `./scripts/containers/run-e2e-container.sh webkit e2e/winery-hours-resilience.spec.ts` and confirm expected failures (Red).
-- [ ] Task: Harden `opening-hours.ts`, `WineryInfoCard`, and `WineryAIInsightsCard` (TDD Green phase)
-    - [ ] Update `getDailyHoursForDate` in `lib/utils/opening-hours.ts` to return `"Open 24 hours"` for 24/7 `periods`-only schedules.
-    - [ ] Update `components/winery/winery-info-card.tsx` to preserve `isOpenNow` status authority, require readable daily hours or non-empty `weekday_text` before suppressing `schedule-fallback-website`, and guard `new URL(winery.website)`.
-    - [ ] Update `components/winery/winery-ai-insights-card.tsx` to read `pendingAiEnrichment` from `wineryStore` and render the loading skeleton while background Gemini enrichment is pending.
-    - [ ] Update `e2e/fixtures/handlers/places.handler.ts` mock responses to include structured `opening_hours` and `opening_hours_status`.
-    - [ ] Execute targeted Jest unit tests, `npm run type-check`, and `./scripts/containers/run-e2e-container.sh webkit e2e/winery-hours-resilience.spec.ts` and confirm all checks pass (Green).
+- [x] Task: Harden `opening-hours.ts`, `WineryInfoCard`, and `WineryAIInsightsCard` (TDD Green phase) [commit: 1a03972]
+    - [x] Update `getDailyHoursForDate` in `lib/utils/opening-hours.ts` to return `"Open 24 hours"` for 24/7 `periods`-only schedules.
+    - [x] Update `components/winery/winery-info-card.tsx` to preserve `isOpenNow` status authority, require readable daily hours or non-empty `weekday_text` before suppressing `schedule-fallback-website`, and guard `new URL(winery.website)`.
+    - [x] Update `components/winery/winery-ai-insights-card.tsx` to read `pendingAiEnrichment` from `wineryStore` and render the loading skeleton while background Gemini enrichment is pending.
+    - [x] Update `e2e/fixtures/handlers/places.handler.ts` mock responses to include structured `opening_hours` and `opening_hours_status`.
+    - [x] Execute targeted Jest unit tests, `npm run type-check`, and `./scripts/containers/run-e2e-container.sh webkit e2e/winery-hours-resilience.spec.ts` and confirm all checks pass (Green).
 - [ ] Task: Record Issue #75 operational hours fix in root changelog and verify ADR-0015 status [exempt: docs]
     - [ ] Add a concise Keep a Changelog entry under `## [Unreleased]` → `### Fixed` in `CHANGELOG.md` referencing `([#75](https://github.com/jarredb9/finger-lakes-app-57/issues/75))` and `([ADR-0015](docs/adr/0015-tri-state-operational-hours-and-non-blocking-enrichment.md))`.
     - [ ] Update `docs/adr/0015-tri-state-operational-hours-and-non-blocking-enrichment.md` frontmatter from `status: proposed` to `status: accepted` upon implementation completion.
