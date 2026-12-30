@@ -1733,6 +1733,8 @@ class TestRevertFalseTaskCompletion(unittest.TestCase):
                     "- [x] Task: Backtick SHA [commit: `abcdef1`]\n"
                     "- [x] Task: Paren SHA (1234567)\n"
                     "- [x] Task: Bare SHA fedcba9\n"
+                    "- [x] Task: Comma SHAs [commit: 1a03972, 6e95f34]\n"
+                    "- [x] Task: Adjacent SHAs [commit: 1a03972] [commit: 6e95f34]\n"
                 ),
                 encoding="utf-8",
             )
@@ -1750,6 +1752,12 @@ class TestRevertFalseTaskCompletion(unittest.TestCase):
                 self.assertTrue(
                     supervisor.revert_false_task_completion(track_dir, phase_num=2, task_num=4, cwd=root)
                 )
+                self.assertTrue(
+                    supervisor.revert_false_task_completion(track_dir, phase_num=2, task_num=5, cwd=root)
+                )
+                self.assertTrue(
+                    supervisor.revert_false_task_completion(track_dir, phase_num=2, task_num=6, cwd=root)
+                )
 
             updated = plan_path.read_text(encoding="utf-8")
             # Phase 1 identical task stays [x]
@@ -1759,6 +1767,8 @@ class TestRevertFalseTaskCompletion(unittest.TestCase):
             self.assertIn("- [ ] Task: Backtick SHA\n", updated)
             self.assertIn("- [ ] Task: Paren SHA\n", updated)
             self.assertIn("- [ ] Task: Bare SHA\n", updated)
+            self.assertIn("- [ ] Task: Comma SHAs\n", updated)
+            self.assertIn("- [ ] Task: Adjacent SHAs\n", updated)
 
     def test_commit_failure_resilience_reverts_file_warns_and_returns_true(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

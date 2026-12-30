@@ -685,7 +685,9 @@ def build_recovery_prompt(
         f"Headless --print mode: do NOT invoke ask_question or interactive modals.\n"
         f"Inspect `git status` and `git diff`, verify changes with the task's tests, "
         f"commit using Conventional Commits with git notes ({note_fields}), "
-        f"update {rel_track_dir}/plan.md, commit plan.md, and halt."
+        f"update {rel_track_dir}/plan.md so Phase {phase_num} Task {task_num} is marked [x] with a single "
+        f"[commit: <short_sha>] referencing the latest verified task commit (replace any previous [commit: ...] tag "
+        f"rather than comma-appending multiple SHAs), commit plan.md with a `conductor(plan): ...` message, and halt."
     )
     if failure_context and failure_context.strip():
         prompt += (

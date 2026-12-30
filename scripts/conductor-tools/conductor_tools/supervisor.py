@@ -961,12 +961,15 @@ def revert_false_task_completion(
             ):
                 new_body = _CHECKBOX_X_RE.sub(r"\1[ ]", body, count=1)
                 if task.commit_sha:
-                    stripped_tag = TASK_SHA_RE.sub("", new_body)
-                    new_body = (
-                        stripped_tag
-                        if stripped_tag != new_body
-                        else TASK_SHA_BARE_RE.sub("", new_body)
-                    )
+                    stripped_any_tag = False
+                    while True:
+                        stripped_tag = TASK_SHA_RE.sub("", new_body)
+                        if stripped_tag == new_body:
+                            break
+                        new_body = stripped_tag
+                        stripped_any_tag = True
+                    if not stripped_any_tag:
+                        new_body = TASK_SHA_BARE_RE.sub("", new_body)
                 lines[idx] = f"{new_body}{eol}"
                 replaced = True
                 break
