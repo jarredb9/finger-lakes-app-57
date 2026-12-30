@@ -80,6 +80,9 @@
     - [x] Execute targeted Jest unit tests and `npm run type-check` and confirm all checks pass (Green).
 - [x] Task: Conductor - User Manual Verification 'Phase 3: Client Field Masks, Autocomplete Mapping, Standardizer Guard & Store Resilience' (Protocol in workflow.md) [commit: f4f7547c]
 
+### Phase: Review Fixes
+- [x] Task: Apply review suggestions (reactive 60s `pendingAiEnrichment` TTL eviction, synchronous settlement guard for `inFlightForegroundDetails`, and clear `no-nested-ternary` warnings in `places-mapper.ts`) [commit: 40ac8c3]
+
 ## Phase 4: UI Schedule & Pending-AI Hardening, E2E Verification & Documentation (Strict TDD)
 
 - [ ] Task: Write failing unit tests and Playwright E2E tests for 24/7 periods, unlisted/partial-hours fallbacks, pending-AI skeleton, and auto-heal transitions (TDD Red phase)
