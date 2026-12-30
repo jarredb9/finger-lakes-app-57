@@ -102,8 +102,8 @@
     - [x] Update `components/winery/winery-ai-insights-card.tsx` to read `pendingAiEnrichment` from `wineryStore` and render the loading skeleton while background Gemini enrichment is pending.
     - [x] Update `e2e/fixtures/handlers/places.handler.ts` mock responses to include structured `opening_hours` and `opening_hours_status`.
     - [x] Execute targeted Jest unit tests, `npm run type-check`, and `./scripts/containers/run-e2e-container.sh webkit e2e/winery-hours-resilience.spec.ts` and confirm all checks pass (Green).
-- [ ] Task: Record Issue #75 operational hours fix in root changelog and verify ADR-0015 status [exempt: docs]
-    - [ ] Add a concise Keep a Changelog entry under `## [Unreleased]` → `### Fixed` in `CHANGELOG.md` referencing `([#75](https://github.com/jarredb9/finger-lakes-app-57/issues/75))` and `([ADR-0015](docs/adr/0015-tri-state-operational-hours-and-non-blocking-enrichment.md))`.
-    - [ ] Update `docs/adr/0015-tri-state-operational-hours-and-non-blocking-enrichment.md` frontmatter from `status: proposed` to `status: accepted` upon implementation completion.
-    - [ ] Verify documentation diff with `git diff --name-only`.
+- [x] Task: Record Issue #75 operational hours fix in root changelog and verify ADR-0015 status [exempt: docs] [commit: ab2c90a]
+    - [x] Add a concise Keep a Changelog entry under `## [Unreleased]` → `### Fixed` in `CHANGELOG.md` referencing `([#75](https://github.com/jarredb9/finger-lakes-app-57/issues/75))` and `([ADR-0015](docs/adr/0015-tri-state-operational-hours-and-non-blocking-enrichment.md))`.
+    - [x] Update `docs/adr/0015-tri-state-operational-hours-and-non-blocking-enrichment.md` frontmatter from `status: proposed` to `status: accepted` upon implementation completion.
+    - [x] Verify documentation diff with `git diff --name-only`.
 - [ ] Task: Conductor - User Manual Verification 'Phase 4: UI Schedule & Pending-AI Hardening, E2E Verification & Documentation' (Protocol in workflow.md)
