@@ -1,9 +1,37 @@
+import type { Request } from '@playwright/test';
 import { test, expect } from './utils';
 import {
   login,
   clearServiceWorkers,
   openWineryModalState,
+  closeWineryModal,
 } from './helpers';
+import { GooglePlaceId, toGooglePlaceId } from '@/lib/types';
+
+function requirePlaceId(raw: string): GooglePlaceId {
+  const id = toGooglePlaceId(raw);
+  if (!id) {
+    throw new Error(`Invalid test placeId: ${raw}`);
+  }
+  return id;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function extractPlaceIdFromBody(rawBody: string | null): string | null {
+  if (!rawBody) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(rawBody);
+    if (isRecord(parsed) && typeof parsed['placeId'] === 'string') {
+      return parsed['placeId'];
+    }
+  } catch {}
+  return null;
+}
 
 test.describe('Winery Operational Hours Resilience & PWA Hydration Suite', () => {
   test.beforeEach(async ({ page, user, mockMaps }) => {
@@ -73,6 +101,34 @@ test.describe('Winery Operational Hours Resilience & PWA Hydration Suite', () =>
       const websiteLink = dialog.getByTestId('schedule-fallback-website');
       await expect(websiteLink).toBeVisible();
       await expect(websiteLink).toHaveAttribute('href', 'https://sixeightycellars.com');
+    });
+
+    test('renders "Open Now" and "Open 24 hours" for 24/7 periods-only schedule without contradictory website fallback', async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 900 });
+
+      const periodsOnlyWinery = {
+        id: 2995,
+        google_place_id: 'place_2995_247_periods',
+        name: 'Always Open Vineyard',
+        address: '2400 Lakeside Dr, Geneva, NY',
+        latitude: 42.85,
+        longitude: -76.96,
+        website: 'https://alwaysopenwinery.com',
+        opening_hours: {
+          periods: [{ open: { day: 0, hour: 0, minute: 0 } }],
+        },
+        opening_hours_status: 'available',
+        enrichment_tier: 'enriched',
+      };
+
+      await openWineryModalState(page, periodsOnlyWinery);
+
+      const dialog = page.getByTestId('winery-modal-dialog');
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByText('Open Now')).toBeVisible();
+      await expect(dialog.getByText('Open 24 hours')).toBeVisible();
+      await expect(dialog.getByTestId('schedule-fallback-website')).not.toBeVisible();
+      await expect(dialog.getByTestId('hours-toggle')).not.toBeVisible();
     });
   });
 
@@ -189,6 +245,253 @@ test.describe('Winery Operational Hours Resilience & PWA Hydration Suite', () =>
       // Assert dynamic UI transition to "Open Now" and hours toggle becoming visible
       await expect(dialog.getByText('Open Now')).toBeVisible();
       await expect(dialog.getByTestId('hours-toggle')).toBeVisible();
+    });
+  });
+
+  test.describe('Tri-State Unlisted Caching & Deadlocked Auto-Heal Transitions (Issue #75)', () => {
+    const rpcCorsHeaders = {
+      'Cache-Control': 'no-store, no-cache, must-revalidate',
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-client-info, apikey, x-total-count, x-skip-sw-interception',
+      'Access-Control-Max-Age': '86400',
+    };
+
+    test('displays "Hours Unavailable" and website fallback for confirmed unlisted enriched winery without redundant get-winery-details calls', async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 900 });
+
+      const huntPlaceId = requirePlaceId('ChIJ6YT9okj90IkRkH1JaQGwtzw');
+      const lastEnrichedAt = new Date().toISOString();
+      const huntCountryWinery = {
+        id: 2993,
+        google_place_id: huntPlaceId,
+        name: 'Hunt Country Vineyards',
+        address: '4021 Italy Hill Rd, Branchport, NY 14418',
+        latitude: 42.6088,
+        longitude: -77.1526,
+        rating: 4.7,
+        user_rating_count: 340,
+        website: 'https://huntcountryvineyards.com',
+        opening_hours: null,
+        opening_hours_status: 'unlisted',
+        enrichment_tier: 'enriched',
+        last_enriched_at: lastEnrichedAt,
+        generative_summary: 'Historic family-owned Finger Lakes winery known for ice wine and sustainability.',
+        vibe_tags: ['Family-Owned', 'Sustainable'],
+        reviews: [],
+      };
+
+      // Isolate get_winery_details_by_id so FavoritesHandler's default MOCK_MARKERS[0]
+      // fallback does not strip opening_hours_status: 'unlisted' on DB check
+      // (parseReviewsJson([]) returns null on client cache, so ensureWineryDetails checks the DB RPC).
+      await page.route(/rpc\/get_winery_details_by_id/, async (route) => {
+        const req = route.request();
+        if (req.method() === 'OPTIONS') {
+          await route.fallback();
+          return;
+        }
+        let targetWineryId: unknown = null;
+        const rawBody = req.postData();
+        if (rawBody) {
+          try {
+            const parsed: unknown = JSON.parse(rawBody);
+            if (isRecord(parsed)) {
+              targetWineryId = parsed['p_winery_id'];
+            }
+          } catch {}
+        }
+        if (targetWineryId === 2993) {
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            headers: rpcCorsHeaders,
+            body: JSON.stringify([
+              {
+                id: 2993,
+                google_place_id: huntPlaceId,
+                name: 'Hunt Country Vineyards',
+                address: '4021 Italy Hill Rd, Branchport, NY 14418',
+                latitude: 42.6088,
+                longitude: -77.1526,
+                google_rating: 4.7,
+                user_rating_count: 340,
+                website: 'https://huntcountryvineyards.com',
+                opening_hours: null,
+                opening_hours_status: 'unlisted',
+                enrichment_tier: 'enriched',
+                last_enriched_at: lastEnrichedAt,
+                generative_summary: 'Historic family-owned Finger Lakes winery known for ice wine and sustainability.',
+                vibe_tags: ['Family-Owned', 'Sustainable'],
+                reviews: [],
+                visits: [],
+                trip_info: [],
+                is_favorite: false,
+                on_wishlist: false,
+                user_visited: false,
+              },
+            ]),
+          });
+          return;
+        }
+        await route.fallback();
+      });
+
+      const detailsRequests: string[] = [];
+      const onRequest = (req: Request) => {
+        if (req.method() === 'POST' && req.url().includes('/functions/v1/get-winery-details')) {
+          const requestedPlaceId = extractPlaceIdFromBody(req.postData());
+          if (requestedPlaceId) {
+            detailsRequests.push(requestedPlaceId);
+          }
+        }
+      };
+
+      page.on('request', onRequest);
+      try {
+        await openWineryModalState(page, huntCountryWinery);
+        await page.evaluate(async (placeId) => {
+          await window.useWineryDataStore?.getState().ensureWineryDetails(placeId);
+        }, huntPlaceId);
+
+        const dialog = page.getByTestId('winery-modal-dialog');
+        await expect(dialog).toBeVisible();
+        await expect(dialog.getByText('Hours Unavailable')).toBeVisible();
+        await expect(dialog.getByText('Closed', { exact: true })).not.toBeVisible();
+        await expect(dialog.getByText('Open Now')).not.toBeVisible();
+        await expect(dialog.getByTestId('schedule-fallback-website')).toBeVisible();
+        await expect(dialog.getByTestId('schedule-fallback-website')).toHaveAttribute(
+          'href',
+          'https://huntcountryvineyards.com'
+        );
+        await expect(dialog.getByTestId('hours-toggle')).not.toBeVisible();
+        expect(detailsRequests).toHaveLength(0);
+
+        await closeWineryModal(page);
+
+        await openWineryModalState(page, huntPlaceId);
+        await page.evaluate(async (placeId) => {
+          await window.useWineryDataStore?.getState().ensureWineryDetails(placeId);
+        }, huntPlaceId);
+
+        await expect(dialog).toBeVisible();
+        await expect(dialog.getByText('Hours Unavailable')).toBeVisible();
+        await expect(dialog.getByTestId('schedule-fallback-website')).toBeVisible();
+        expect(detailsRequests).toHaveLength(0);
+      } finally {
+        page.off('request', onRequest);
+        await page.unroute(/rpc\/get_winery_details_by_id/);
+      }
+    });
+
+    test('auto-heals legacy deadlocked enriched winery via get-winery-details and transitions to "Open Now" with weekly hours', async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 900 });
+
+      const deadlockedPlaceId = requirePlaceId('ChIJQ_IxOxTk0IkRWI6QW8-DdF0');
+      const lastEnrichedAt = new Date().toISOString();
+      const deadlockedWinery = {
+        id: 2994,
+        google_place_id: deadlockedPlaceId,
+        name: 'Apple Barrel Orchards and Cidery',
+        address: '2673 NY-14, Penn Yan, NY 14527',
+        latitude: 42.6606,
+        longitude: -76.9689,
+        rating: 4.8,
+        user_rating_count: 145,
+        website: 'https://applebarrelorchards.com',
+        opening_hours: null,
+        opening_hours_status: null,
+        enrichment_tier: 'enriched',
+        last_enriched_at: lastEnrichedAt,
+        generative_summary: 'Scenic orchard cidery overlooking Seneca Lake.',
+        vibe_tags: ['Scenic', 'Cider'],
+        reviews: [],
+      };
+
+      await page.route(/rpc\/get_winery_details_by_id/, async (route) => {
+        const req = route.request();
+        if (req.method() === 'OPTIONS') {
+          await route.fallback();
+          return;
+        }
+        let targetWineryId: unknown = null;
+        const rawBody = req.postData();
+        if (rawBody) {
+          try {
+            const parsed: unknown = JSON.parse(rawBody);
+            if (isRecord(parsed)) {
+              targetWineryId = parsed['p_winery_id'];
+            }
+          } catch {}
+        }
+        if (targetWineryId === 2994) {
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            headers: rpcCorsHeaders,
+            body: JSON.stringify([
+              {
+                id: 2994,
+                google_place_id: deadlockedPlaceId,
+                name: 'Apple Barrel Orchards and Cidery',
+                address: '2673 NY-14, Penn Yan, NY 14527',
+                latitude: 42.6606,
+                longitude: -76.9689,
+                google_rating: 4.8,
+                user_rating_count: 145,
+                website: 'https://applebarrelorchards.com',
+                opening_hours: null,
+                opening_hours_status: null,
+                enrichment_tier: 'enriched',
+                last_enriched_at: lastEnrichedAt,
+                generative_summary: 'Scenic orchard cidery overlooking Seneca Lake.',
+                vibe_tags: ['Scenic', 'Cider'],
+                reviews: [],
+                visits: [],
+                trip_info: [],
+                is_favorite: false,
+                on_wishlist: false,
+                user_visited: false,
+              },
+            ]),
+          });
+          return;
+        }
+        await route.fallback();
+      });
+
+      const detailsRequests: string[] = [];
+      const onRequest = (req: Request) => {
+        if (req.method() === 'POST' && req.url().includes('/functions/v1/get-winery-details')) {
+          const requestedPlaceId = extractPlaceIdFromBody(req.postData());
+          if (requestedPlaceId) {
+            detailsRequests.push(requestedPlaceId);
+          }
+        }
+      };
+
+      page.on('request', onRequest);
+      try {
+        await openWineryModalState(page, deadlockedWinery);
+
+        const dialog = page.getByTestId('winery-modal-dialog');
+        await expect(dialog).toBeVisible();
+        await expect(dialog.getByText('Hours Unavailable')).toBeVisible();
+
+        await page.evaluate(async (placeId) => {
+          await window.useWineryDataStore?.getState().ensureWineryDetails(placeId);
+        }, deadlockedPlaceId);
+
+        expect(detailsRequests).toContain('ChIJQ_IxOxTk0IkRWI6QW8-DdF0');
+        await expect(dialog.getByText('Open Now')).toBeVisible();
+        await expect(dialog.getByTestId('hours-toggle')).toBeVisible();
+        await expect(dialog.getByTestId('schedule-fallback-website')).not.toBeVisible();
+
+        await dialog.getByTestId('hours-toggle').click();
+        await expect(dialog.getByText('Weekly Hours')).toBeVisible();
+      } finally {
+        page.off('request', onRequest);
+        await page.unroute(/rpc\/get_winery_details_by_id/);
+      }
     });
   });
 });
