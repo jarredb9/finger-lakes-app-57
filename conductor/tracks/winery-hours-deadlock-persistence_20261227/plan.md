@@ -83,7 +83,7 @@
 ### Phase: Review Fixes
 - [x] Task: Apply review suggestions (reactive 60s `pendingAiEnrichment` TTL eviction, synchronous settlement guard for `inFlightForegroundDetails`, and clear `no-nested-ternary` warnings in `places-mapper.ts`) [commit: 40ac8c3]
 
-## Phase 4: UI Schedule & Pending-AI Hardening, E2E Verification & Documentation (Strict TDD)
+## Phase 4: UI Schedule & Pending-AI Hardening, E2E Verification & Documentation (Strict TDD) [checkpoint: 550851e6]
 
 - [x] Task: Write failing unit tests and Playwright E2E tests for 24/7 periods, unlisted/partial-hours fallbacks, pending-AI skeleton, and auto-heal transitions (TDD Red phase) [commit: f4e425e]
     - [x] Add unit test in `lib/utils/__tests__/opening-hours.test.ts` asserting `getDailyHoursForDate` returns `"Open 24 hours"` for 24/7 `periods`-only schedules lacking `weekday_text`.
@@ -106,4 +106,4 @@
     - [x] Add a concise Keep a Changelog entry under `## [Unreleased]` → `### Fixed` in `CHANGELOG.md` referencing `([#75](https://github.com/jarredb9/finger-lakes-app-57/issues/75))` and `([ADR-0015](docs/adr/0015-tri-state-operational-hours-and-non-blocking-enrichment.md))`.
     - [x] Update `docs/adr/0015-tri-state-operational-hours-and-non-blocking-enrichment.md` frontmatter from `status: proposed` to `status: accepted` upon implementation completion.
     - [x] Verify documentation diff with `git diff --name-only`.
-- [ ] Task: Conductor - User Manual Verification 'Phase 4: UI Schedule & Pending-AI Hardening, E2E Verification & Documentation' (Protocol in workflow.md)
+- [x] Task: Conductor - User Manual Verification 'Phase 4: UI Schedule & Pending-AI Hardening, E2E Verification & Documentation' (Protocol in workflow.md) [commit: 550851e6]
