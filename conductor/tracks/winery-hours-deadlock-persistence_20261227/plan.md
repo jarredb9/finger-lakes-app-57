@@ -107,3 +107,6 @@
     - [x] Update `docs/adr/0015-tri-state-operational-hours-and-non-blocking-enrichment.md` frontmatter from `status: proposed` to `status: accepted` upon implementation completion.
     - [x] Verify documentation diff with `git diff --name-only`.
 - [x] Task: Conductor - User Manual Verification 'Phase 4: UI Schedule & Pending-AI Hardening, E2E Verification & Documentation' (Protocol in workflow.md) [commit: 550851e6]
+
+### Phase: Review Fixes
+- [x] Task: Apply review suggestions (normalize and protocol-guard `WineryInfoCard` website hrefs, trim whitespace-only summaries in `WineryAIInsightsCard`, clear `no-nested-ternary` ESLint warnings, and update `getDailyHoursForDate` JSDoc) [commit: 20e75a0]
