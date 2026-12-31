@@ -1,0 +1,8 @@
+{
+  "track_id": "edge-function-auth_20261230",
+  "type": "bug",
+  "status": "new",
+  "created_at": "2026-12-31T01:56:14Z",
+  "updated_at": "2026-12-31T01:56:14Z",
+  "description": "Harden Edge Function caller authentication and client token forwarding for search-wineries and get-winery-details (Issue #134)"
+}
