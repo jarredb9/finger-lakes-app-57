@@ -76,8 +76,8 @@ GitHub Issues via `gh` CLI (`jarredb9/finger-lakes-app-57`). See `docs/agents/is
 
 ### Triage labels
 
-Canonical 5-role triage vocabulary. See `docs/agents/triage-labels.md`.
+Canonical 5-role triage vocabulary (plus `agent:resolve` overnight queue labels). See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
-Single-context layout (`CONTEXT.md` + `docs/adr/`). See `docs/agents/domain.md`.
+Single-context layout (`GLOSSARY.md` + `docs/adr/`). See `docs/agents/domain.md`.

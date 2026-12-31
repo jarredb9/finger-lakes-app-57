@@ -1,6 +1,6 @@
 import { act } from '@testing-library/react';
 import { useWineryStore } from '../wineryStore';
-import { Winery } from '@/lib/types';
+import { Winery, GooglePlaceId, toGooglePlaceId } from '@/lib/types';
 import { createMockWinery } from '@/lib/test-utils/fixtures';
 
 // Mock idb-keyval for storage interaction
@@ -414,6 +414,140 @@ describe('WineryStore Persistence & Version 3 Migration', () => {
       expect(rehydrated.userVisited).toBe(true);
       expect(rehydrated.favoriteIsPrivate).toBe(true);
       expect(rehydrated.wishlistIsPrivate).toBe(false);
+    });
+  });
+
+  describe('Tri-State opening_hours_status Retention in Migration (Issue #75 / ADR-0015)', () => {
+    function requirePlaceId(raw: string): GooglePlaceId {
+      const id = toGooglePlaceId(raw);
+      if (!id) {
+        throw new Error(`Invalid test GooglePlaceId: ${raw}`);
+      }
+      return id;
+    }
+
+    function hasPersistentWineries(value: unknown): value is { persistentWineries: Winery[] } {
+      if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+        return false;
+      }
+      if (!('persistentWineries' in value)) {
+        return false;
+      }
+      return Array.isArray(value.persistentWineries);
+    }
+
+    it('retains enriched and full records with opening_hours_status unlisted while purging corrupt v0/v1 records', async () => {
+      const persistOptions = useWineryStore.persist.getOptions();
+      expect(persistOptions.version).toBe(3);
+      expect(typeof persistOptions.migrate).toBe('function');
+
+      const unlistedEnriched: Winery = createMockWinery({
+        id: requirePlaceId('ChIJ_v1_unlisted_enriched'),
+        enrichment_tier: 'enriched',
+        openingHours: null,
+        opening_hours_status: 'unlisted',
+        allows_dogs: false,
+      });
+      const unlistedFull: Winery = createMockWinery({
+        id: requirePlaceId('ChIJ_v1_unlisted_full'),
+        enrichment_tier: 'full',
+        openingHours: null,
+        opening_hours_status: 'unlisted',
+      });
+      const validPeriodsOnly: Winery = createMockWinery({
+        id: requirePlaceId('ChIJ_v1_periods_only'),
+        enrichment_tier: 'enriched',
+        openingHours: { periods: [{ open: { day: 0, hour: 0, minute: 0 } }] },
+        opening_hours_status: 'available',
+      });
+      const corruptNullStatus: Winery = createMockWinery({
+        id: requirePlaceId('ChIJ_v1_corrupt_null'),
+        enrichment_tier: 'enriched',
+        openingHours: null,
+        opening_hours_status: null,
+      });
+      const corruptOmittedStatus: Winery = createMockWinery({
+        id: requirePlaceId('ChIJ_v1_corrupt_omitted'),
+        enrichment_tier: 'enriched',
+        openingHours: null,
+      });
+      const corruptEmptyHours: Winery = createMockWinery({
+        id: requirePlaceId('ChIJ_v1_corrupt_empty'),
+        enrichment_tier: 'full',
+        openingHours: {},
+        opening_hours_status: null,
+      });
+
+      const fixtures: Winery[] = [
+        unlistedEnriched,
+        unlistedFull,
+        validPeriodsOnly,
+        corruptNullStatus,
+        corruptOmittedStatus,
+        corruptEmptyHours,
+      ];
+
+      if (typeof persistOptions.migrate === 'function') {
+        for (const sourceVersion of [1, 0]) {
+          const migrated: unknown = await persistOptions.migrate(
+            { persistentWineries: fixtures },
+            sourceVersion
+          );
+          expect(hasPersistentWineries(migrated)).toBe(true);
+          if (hasPersistentWineries(migrated)) {
+            const ids = migrated.persistentWineries.map((winery) => winery.id);
+            expect(migrated.persistentWineries).toHaveLength(3);
+            expect(ids).toEqual(
+              expect.arrayContaining([
+                'ChIJ_v1_unlisted_enriched',
+                'ChIJ_v1_unlisted_full',
+                'ChIJ_v1_periods_only',
+              ])
+            );
+            expect(ids).not.toContain('ChIJ_v1_corrupt_null');
+            expect(ids).not.toContain('ChIJ_v1_corrupt_omitted');
+            expect(ids).not.toContain('ChIJ_v1_corrupt_empty');
+
+            const retainedUnlisted = migrated.persistentWineries.find(
+              (winery) => winery.id === 'ChIJ_v1_unlisted_enriched'
+            );
+            expect(retainedUnlisted?.opening_hours_status).toBe('unlisted');
+            expect(retainedUnlisted?.openingHours).toBeNull();
+            expect(retainedUnlisted?.allows_dogs).toBeNull();
+          }
+        }
+      }
+    });
+
+    it('rehydrates a version 1 IndexedDB payload retaining confirmed unlisted enriched wineries while purging corrupt records', async () => {
+      const unlistedEnriched: Winery = createMockWinery({
+        id: requirePlaceId('ChIJ_v1_unlisted_enriched'),
+        enrichment_tier: 'enriched',
+        openingHours: null,
+        opening_hours_status: 'unlisted',
+      });
+      const corruptNullStatus: Winery = createMockWinery({
+        id: requirePlaceId('ChIJ_v1_corrupt_null'),
+        enrichment_tier: 'enriched',
+        openingHours: null,
+        opening_hours_status: null,
+      });
+
+      (mockGet as jest.Mock).mockResolvedValue(
+        JSON.stringify({
+          state: {
+            persistentWineries: [unlistedEnriched, corruptNullStatus],
+          },
+          version: 1,
+        })
+      );
+
+      await useWineryStore.persist.rehydrate();
+
+      const persistent = useWineryStore.getState().persistentWineries;
+      expect(persistent).toHaveLength(1);
+      expect(persistent[0].id).toBe('ChIJ_v1_unlisted_enriched');
+      expect(persistent[0].opening_hours_status).toBe('unlisted');
     });
   });
 });

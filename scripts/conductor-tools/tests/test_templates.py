@@ -970,6 +970,9 @@ class TestBuildRecoveryAndReviewPrompts(unittest.TestCase):
             self.assertIn("git diff", base_prompt)
             self.assertIn("Task, Summary, Files, Rationale", base_prompt)
             self.assertIn("plan.md", base_prompt)
+            self.assertIn("[commit: <short_sha>]", base_prompt)
+            self.assertIn("single", base_prompt.lower())
+            self.assertIn("conductor(plan):", base_prompt)
             self.assertNotIn("/conductor:implement", base_prompt)
             self.assertNotIn("Post-Turn Verification / Audit Failure", base_prompt)
 

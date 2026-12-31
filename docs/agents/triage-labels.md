@@ -48,7 +48,7 @@ Before tagging an issue with `agent:resolve`, maintainers should audit the issue
 2. **Headless Suitability:** Does the issue pass the Execution Routing Matrix above? If it touches Radix UI primitives, mobile WebKit quirks, or deep-linking schemes, **keep it as `ready-for-agent` only** and do not add `agent:resolve`.
 3. **Target Files & Suspected Components:** Are explicit repository-relative file paths, hooks, and component entry points specified?
 4. **Suspected Root Cause & Reproduction Seam:** Is the technical mechanism causing the bug clearly documented so the Red Phase generator can write an empirical, failing test?
-5. **Architectural Constraints & Invariants:** Are refactoring boundaries (e.g. modify existing components vs create new ones) and domain model requirements (`CONTEXT.md`, `AGENTS.md`) defined?
+5. **Architectural Constraints & Invariants:** Are refactoring boundaries (e.g. modify existing components vs create new ones) and domain model requirements (`GLOSSARY.md`, `AGENTS.md`) defined?
 6. **Queue Authorization:** Once vetted, apply `ready-for-agent` and `agent:resolve`, and remove `needs-triage`.
 
 ---

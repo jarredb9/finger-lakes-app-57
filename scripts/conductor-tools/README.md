@@ -360,7 +360,7 @@ require_non_empty_diff = true
 
 ## Canonical Tooling Glossary
 
-> **Domain boundary:** These definitions describe the `conductor-tools` automation layer only. A host repository's root `CONTEXT.md` remains strictly scoped to its product domain.
+> **Domain boundary:** These definitions describe the `conductor-tools` automation layer only. A host repository's root `GLOSSARY.md` remains strictly scoped to its product domain.
 
 - **`TrackPlan` / `PhaseInfo` / `TaskInfo`:** Frozen `slots=True` dataclasses produced by `parser.py` representing a parsed `plan.md`, its phases (including `Review Fixes`), and individual tasks (status, `[exempt: <category>]` tag, commit SHA, and subtasks).
 - **`TaskBlueprint`:** Structured view of a Tier 1 `phase-N-task-M-plan.md` separating production `target_files` from `referenced_test_files` via `RepoProfile.paths`, alongside extracted verification commands and post-execution metadata.

@@ -70,7 +70,7 @@ def get_repository_tree() -> str:
 
 def get_project_context(include_tree: bool = False) -> str:
     """
-    Extracts essential project standards and architecture guidelines (CONTEXT.md and AGENTS.md).
+    Extracts essential project standards and architecture guidelines (GLOSSARY.md and AGENTS.md).
     When include_tree is True, appends the repository source file tree from get_repository_tree().
     Defaults to False to optimize static prompt caching prefixes and reduce token overhead.
 
@@ -81,19 +81,19 @@ def get_project_context(include_tree: bool = False) -> str:
         str: Formatted markdown string containing domain model and architectural rules.
     """
     project_root = config.get_project_root()
-    context_md = ""
+    glossary_md = ""
     agents_md = ""
 
-    c_path = project_root / "CONTEXT.md"
-    if c_path.exists():
-        context_md = c_path.read_text(encoding="utf-8")
+    g_path = project_root / "GLOSSARY.md"
+    if g_path.exists():
+        glossary_md = g_path.read_text(encoding="utf-8")
 
     a_path = project_root / "AGENTS.md"
     if a_path.exists():
         agents_md = a_path.read_text(encoding="utf-8")
 
-    base_context = f"""### REPOSITORY DOMAIN MODEL (CONTEXT.md):
-{context_md}
+    base_context = f"""### REPOSITORY DOMAIN MODEL (GLOSSARY.md):
+{glossary_md}
 
 ### ARCHITECTURAL RULES & STANDARDS (AGENTS.md):
 {agents_md}

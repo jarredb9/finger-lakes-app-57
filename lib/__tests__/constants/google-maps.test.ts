@@ -10,8 +10,12 @@ describe('Google Maps Constants', () => {
       'places.types',
       'places.formattedAddress',
       'places.photos',
+      'places.rating',
+      'places.userRatingCount',
     ];
-    expect(ESSENTIALS_FIELD_MASK).toEqual(expected);
+    expect(ESSENTIALS_FIELD_MASK).toHaveLength(expected.length);
+    expect(new Set(ESSENTIALS_FIELD_MASK).size).toBe(expected.length);
+    expect(ESSENTIALS_FIELD_MASK).toEqual(expect.arrayContaining(expected));
   });
 
   it('should have the correct ENRICHMENT_FIELD_MASK', () => {
@@ -27,7 +31,12 @@ describe('Google Maps Constants', () => {
       'places.parkingOptions',
       'places.accessibilityOptions',
       'places.evChargeOptions',
+      'places.regularOpeningHours',
+      'places.websiteUri',
+      'places.internationalPhoneNumber',
     ];
-    expect(ENRICHMENT_FIELD_MASK).toEqual(expected);
+    expect(ENRICHMENT_FIELD_MASK).toHaveLength(expected.length);
+    expect(new Set(ENRICHMENT_FIELD_MASK).size).toBe(expected.length);
+    expect(ENRICHMENT_FIELD_MASK).toEqual(expect.arrayContaining(expected));
   });
 });

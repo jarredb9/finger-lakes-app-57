@@ -69,9 +69,9 @@ body:
     id: architectural-constraints
     attributes:
       label: Architectural Constraints & Invariants
-      description: Hard boundaries for the resolution (e.g. refactor existing components vs create new ones, domain invariants from CONTEXT.md, API contracts).
+      description: Hard boundaries for the resolution (e.g. refactor existing components vs create new ones, domain invariants from GLOSSARY.md, API contracts).
       placeholder: |
         - Refactor existing `handleExportToMaps` rather than introducing duplicate parallel components.
-        - Preserve canonical domain terminology from CONTEXT.md (e.g., 'Trip Navigation', 'Trip Stop').
+        - Preserve canonical domain terminology from GLOSSARY.md (e.g., 'Trip Navigation', 'Trip Stop').
     validations:
       required: false

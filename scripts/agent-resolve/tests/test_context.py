@@ -80,19 +80,19 @@ class TestGetProjectContext(unittest.TestCase):
         config.set_project_root(self._orig_root)
 
     @patch("agent_resolve.context.get_repository_tree")
-    def test_combines_context_md_agents_md_and_repository_tree(
+    def test_combines_glossary_md_agents_md_and_repository_tree(
         self, mock_get_tree: MagicMock
     ) -> None:
         mock_get_tree.return_value = "### EXISTING REPOSITORY SOURCE FILES:\n- lib/app.ts"
         with tempfile.TemporaryDirectory() as tmp_dir:
             tmp_root = Path(tmp_dir)
-            (tmp_root / "CONTEXT.md").write_text("# Domain Context\nFinger Lakes Winery Planner", encoding="utf-8")
+            (tmp_root / "GLOSSARY.md").write_text("# Domain Context\nFinger Lakes Winery Planner", encoding="utf-8")
             (tmp_root / "AGENTS.md").write_text("# Agent Rules\nRule 1: Always test", encoding="utf-8")
             config.set_project_root(tmp_root)
 
             context = get_project_context(include_tree=True)
 
-            self.assertIn("### REPOSITORY DOMAIN MODEL (CONTEXT.md):", context)
+            self.assertIn("### REPOSITORY DOMAIN MODEL (GLOSSARY.md):", context)
             self.assertIn("# Domain Context\nFinger Lakes Winery Planner", context)
             self.assertIn("### ARCHITECTURAL RULES & STANDARDS (AGENTS.md):", context)
             self.assertIn("# Agent Rules\nRule 1: Always test", context)
@@ -109,7 +109,7 @@ class TestGetProjectContext(unittest.TestCase):
 
             context = get_project_context(include_tree=True)
 
-            self.assertIn("### REPOSITORY DOMAIN MODEL (CONTEXT.md):\n\n", context)
+            self.assertIn("### REPOSITORY DOMAIN MODEL (GLOSSARY.md):\n\n", context)
             self.assertIn("### ARCHITECTURAL RULES & STANDARDS (AGENTS.md):\n\n", context)
             self.assertIn("### EXISTING REPOSITORY SOURCE FILES:\n- lib/app.ts", context)
 
@@ -121,8 +121,8 @@ class TestGetProjectContext(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir_1, tempfile.TemporaryDirectory() as tmp_dir_2:
             root1 = Path(tmp_dir_1)
             root2 = Path(tmp_dir_2)
-            (root1 / "CONTEXT.md").write_text("Context Root 1", encoding="utf-8")
-            (root2 / "CONTEXT.md").write_text("Context Root 2", encoding="utf-8")
+            (root1 / "GLOSSARY.md").write_text("Context Root 1", encoding="utf-8")
+            (root2 / "GLOSSARY.md").write_text("Context Root 2", encoding="utf-8")
 
             config.set_project_root(root1)
             self.assertIn("Context Root 1", get_project_context())
@@ -137,13 +137,13 @@ class TestGetProjectContext(unittest.TestCase):
         mock_get_tree.return_value = "### EXISTING REPOSITORY SOURCE FILES:\n- lib/app.ts"
         with tempfile.TemporaryDirectory() as tmp_dir:
             tmp_root = Path(tmp_dir)
-            (tmp_root / "CONTEXT.md").write_text("# Domain Context\nFinger Lakes Winery Planner", encoding="utf-8")
+            (tmp_root / "GLOSSARY.md").write_text("# Domain Context\nFinger Lakes Winery Planner", encoding="utf-8")
             (tmp_root / "AGENTS.md").write_text("# Agent Rules\nRule 1: Always test", encoding="utf-8")
             config.set_project_root(tmp_root)
 
             context = get_project_context()
 
-            self.assertIn("### REPOSITORY DOMAIN MODEL (CONTEXT.md):", context)
+            self.assertIn("### REPOSITORY DOMAIN MODEL (GLOSSARY.md):", context)
             self.assertIn("# Domain Context\nFinger Lakes Winery Planner", context)
             self.assertIn("### ARCHITECTURAL RULES & STANDARDS (AGENTS.md):", context)
             self.assertIn("# Agent Rules\nRule 1: Always test", context)
@@ -157,7 +157,7 @@ class TestGetProjectContext(unittest.TestCase):
         mock_get_tree.return_value = "### EXISTING REPOSITORY SOURCE FILES:\n- lib/app.ts"
         with tempfile.TemporaryDirectory() as tmp_dir:
             tmp_root = Path(tmp_dir)
-            (tmp_root / "CONTEXT.md").write_text("# Domain Context\nFinger Lakes Winery Planner", encoding="utf-8")
+            (tmp_root / "GLOSSARY.md").write_text("# Domain Context\nFinger Lakes Winery Planner", encoding="utf-8")
             (tmp_root / "AGENTS.md").write_text("# Agent Rules\nRule 1: Always test", encoding="utf-8")
             config.set_project_root(tmp_root)
 
@@ -165,7 +165,7 @@ class TestGetProjectContext(unittest.TestCase):
 
             mock_get_tree.assert_not_called()
             self.assertNotIn("### EXISTING REPOSITORY SOURCE FILES:", context)
-            self.assertIn("### REPOSITORY DOMAIN MODEL (CONTEXT.md):", context)
+            self.assertIn("### REPOSITORY DOMAIN MODEL (GLOSSARY.md):", context)
             self.assertIn("### ARCHITECTURAL RULES & STANDARDS (AGENTS.md):", context)
 
     @patch("agent_resolve.context.get_repository_tree")
@@ -175,7 +175,7 @@ class TestGetProjectContext(unittest.TestCase):
         mock_get_tree.return_value = "### EXISTING REPOSITORY SOURCE FILES:\n- lib/app.ts"
         with tempfile.TemporaryDirectory() as tmp_dir:
             tmp_root = Path(tmp_dir)
-            (tmp_root / "CONTEXT.md").write_text("# Domain Context\nFinger Lakes Winery Planner", encoding="utf-8")
+            (tmp_root / "GLOSSARY.md").write_text("# Domain Context\nFinger Lakes Winery Planner", encoding="utf-8")
             (tmp_root / "AGENTS.md").write_text("# Agent Rules\nRule 1: Always test", encoding="utf-8")
             config.set_project_root(tmp_root)
 
@@ -183,7 +183,7 @@ class TestGetProjectContext(unittest.TestCase):
 
             mock_get_tree.assert_called_once()
             self.assertIn("### EXISTING REPOSITORY SOURCE FILES:\n- lib/app.ts", context)
-            self.assertIn("### REPOSITORY DOMAIN MODEL (CONTEXT.md):", context)
+            self.assertIn("### REPOSITORY DOMAIN MODEL (GLOSSARY.md):", context)
             self.assertIn("### ARCHITECTURAL RULES & STANDARDS (AGENTS.md):", context)
 
 

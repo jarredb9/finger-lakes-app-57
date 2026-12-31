@@ -1,3 +1,4 @@
+import type { OpeningHours } from '@/lib/types';
 import { isOpenNow, parseTime, getDailyHoursForDate, isDayForDate, extractHours } from '../opening-hours';
 
 // Helper to mock the current system time for consistent testing
@@ -433,6 +434,66 @@ describe('getDailyHoursForDate', () => {
       expect(() => getDailyHoursForDate(malformedHours, monday)).not.toThrow();
       expect(getDailyHoursForDate(malformedHours, monday)).toBe('10:00 AM – 5:00 PM');
       expect(getDailyHoursForDate(malformedHours, wednesday)).toBeNull();
+    });
+  });
+
+  describe('24/7 periods-only schedules without weekday_text (Issue #75 / ADR-0015)', () => {
+    it('synthesizes "Open 24 hours" for Google Places v1 numeric 24/7 period when weekday_text is omitted', () => {
+      const openingHours: OpeningHours = {
+        periods: [{ open: { day: 0, hour: 0, minute: 0 } }],
+      };
+
+      expect(getDailyHoursForDate(openingHours, sunday)).toBe('Open 24 hours');
+      expect(getDailyHoursForDate(openingHours, wednesday)).toBe('Open 24 hours');
+      expect(getDailyHoursForDate(openingHours, saturday)).toBe('Open 24 hours');
+    });
+
+    it('synthesizes "Open 24 hours" for legacy string-time 24/7 period when weekday_text is an empty array', () => {
+      const openingHours: OpeningHours = {
+        periods: [{ open: { day: 0, time: '0000' } }],
+        weekday_text: [],
+      };
+
+      expect(getDailyHoursForDate(openingHours, monday)).toBe('Open 24 hours');
+    });
+
+    it('returns null for non-24/7 periods-only schedules lacking weekday_text', () => {
+      const singleWithClose: OpeningHours = {
+        periods: [
+          {
+            open: { day: 0, hour: 0, minute: 0 },
+            close: { day: 0, hour: 17, minute: 0 },
+          },
+        ],
+      };
+      const nonSundayNoClose: OpeningHours = {
+        periods: [{ open: { day: 1, hour: 0, minute: 0 } }],
+      };
+      const nonMidnightNoClose: OpeningHours = {
+        periods: [{ open: { day: 0, hour: 9, minute: 0 } }],
+      };
+      const multiplePeriods: OpeningHours = {
+        periods: [
+          { open: { day: 0, hour: 0, minute: 0 } },
+          {
+            open: { day: 1, hour: 9, minute: 0 },
+            close: { day: 1, hour: 17, minute: 0 },
+          },
+        ],
+      };
+
+      expect(getDailyHoursForDate(singleWithClose, monday)).toBeNull();
+      expect(getDailyHoursForDate(nonSundayNoClose, monday)).toBeNull();
+      expect(getDailyHoursForDate(nonMidnightNoClose, monday)).toBeNull();
+      expect(getDailyHoursForDate(multiplePeriods, monday)).toBeNull();
+    });
+
+    it('returns null on invalid targetDate even for 24/7 periods-only schedules', () => {
+      const openingHours: OpeningHours = {
+        periods: [{ open: { day: 0, hour: 0, minute: 0 } }],
+      };
+
+      expect(getDailyHoursForDate(openingHours, new Date('invalid'))).toBeNull();
     });
   });
 });

@@ -55,8 +55,9 @@ Active Phase Tasks ([ ] / [~])
    ▼ (Skipped if `--no-review` or docs-only phase without `--force-review`)
 [Gate 2: Phase Review] (`/conductor:review`, `DEFAULT_REVIEW_MODEL`)
    │  ├─ Saves `conductor/tracks/<track>/phase-<N>-review.md` & captures conversation ID
-   │  ├─ Critical/High findings ──► Exit 2 + prints `agy --conversation <id>` command
-   │  └─ Clean / Medium / Low  ──► Exit 0 (halts at phase boundary before Phase N+1)
+   │  ├─ Critical/High findings ──► Exit 2 + prints findings & `agy --conversation <id>` command
+   │  ├─ Medium/Low findings    ──► Exit 0 + prints suggestions & `agy --conversation <id>` command
+   │  └─ Clean (no findings)    ──► Exit 0 (halts at phase boundary before Phase N+1)
 ```
 
 ### 2.1 Two-Tier Task Loop (`Plan -> Exec`)
@@ -86,7 +87,7 @@ Immediately after Tier 2 completes, `supervisor` independently audits the reposi
 ### 2.3 Phase Boundary Gates (Gate 1 & Gate 2)
 When running a full phase (without `--task`), stopping at the checkpoint task—or re-running a phase where all non-checkpoint tasks are `[x]` and no `[checkpoint: <sha>]` exists yet—triggers two gates and always halts before Phase `N+1`:
 - **Gate 1 (Checkpoint):** Dispatches checkpoint execution in-process via `templates.generate_turn_prompt()` with unattended mode enabled. Automated test suites act as the authoritative gate (interactive `ask_question` pauses are skipped and manual steps are logged into the checkpoint Git note). Verifies a clean tree, `conductor(checkpoint): Checkpoint end of Phase <N>` commit, attached Git notes, `[checkpoint: <sha>]` in `plan.md`, and `conductor(plan)` commit. *(Note: `--unattended` is intentionally not exposed as a CLI flag on `conductor-auto`.)*
-- **Gate 2 (Review & Remediation Handshake):** Snapshots `~/.gemini/antigravity-cli/brain/` before invoking `/conductor:review <track>` with unattended overrides (auto-confirming Phase `N` scope, accepting Iterative Review Mode if >300 lines, and saving `phase-<N>-review.md` without auto-applying fixes). Captures the newly created conversation ID from NDJSON turn logs (falling back to newest `transcript.jsonl` mtime) and evaluates H3 headings against `REVIEW_SEVERITY_PATTERN` (`^###\s+\[?(Critical|High)(?:\]|(?=$|[\s:]))`). If `Critical` or `High` findings exist, prints the exact interactive resume command and exits with code `2`:
+- **Gate 2 (Review & Remediation Handshake):** Snapshots `~/.gemini/antigravity-cli/brain/` before invoking `/conductor:review <track>` with unattended overrides (auto-confirming Phase `N` scope, accepting Iterative Review Mode if >300 lines, and saving `phase-<N>-review.md` without auto-applying fixes). Captures the newly created conversation ID from NDJSON turn logs (falling back to newest `transcript.jsonl` mtime) and evaluates H3 headings against `REVIEW_SEVERITY_PATTERN` (`^###\s+\[?(Critical|High)(?:\]|(?=$|[\s:]))`) as well as non-blocking `Medium`/`Low` findings (`^###\s+\[?(Medium|Low)(?:\]|(?=$|[\s:]))`). For any finding (`Critical`/`High` exiting `2`, or `Medium`/`Low` exiting `0`), prints the matched headings and the exact interactive resume command:
   ```bash
   agy --conversation <conv-id> "Apply the review suggestions from phase-<N>-review.md"
   ```
@@ -132,7 +133,7 @@ conductor-auto [track] [flags]
 
 | Exit Code | Meaning | Behavior / Next Step |
 | --- | --- | --- |
-| `0` | **Clean Success** | Single `--task` completed, or phase passed Gate 1 and Gate 2 (review clean, skipped, or only `Medium`/`Low` suggestions). |
+| `0` | **Clean Success** | Single `--task` completed, or phase passed Gate 1 and Gate 2 (review clean, skipped, or only non-blocking `Medium`/`Low` suggestions—which still print the interactive `agy --conversation <conv-id>` resume command). |
 | `1` | **Failure / Invariant Violation** | Invalid arguments/track, turn timeout or non-zero `agy` exit, `PlanInvariantError`, `GitTreeDirtyError`, failed Red/Green/Exempt verification, or missing commit/Git notes. Workspace is preserved for inspection. |
 | `2` | **Review Blocked (`Critical`/`High`)** | Gate 1 passed, but `phase-<N>-review.md` contains `Critical` or `High` findings. Resume interactively using the printed `agy --conversation <conv-id>` command. |
 

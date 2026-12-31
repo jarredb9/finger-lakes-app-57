@@ -162,5 +162,113 @@ describe('WineryInfoCard', () => {
       expect(screen.getByTestId('schedule-fallback-website')).toHaveAttribute('href', 'https://drfrankwines.com');
     });
   });
+
+  describe('Schedule fallbacks, 24/7 periods-only display, and URL safety (Issue #75 / ADR-0015)', () => {
+    it('renders "Hours Unavailable" and website fallback link for confirmed unlisted winery', () => {
+      const winery = createMockWinery({
+        openingHours: null,
+        opening_hours_status: 'unlisted',
+        website: 'https://huntcountryvineyards.com',
+      });
+
+      render(<WineryInfoCard winery={winery} isLoading={false} />);
+
+      expect(screen.getByText('Hours Unavailable')).toBeInTheDocument();
+      expect(screen.queryByText('Closed')).not.toBeInTheDocument();
+      expect(screen.queryByText('Open Now')).not.toBeInTheDocument();
+      expect(screen.getByTestId('schedule-fallback-website')).toHaveAttribute(
+        'href',
+        'https://huntcountryvineyards.com'
+      );
+      expect(screen.queryByTestId('hours-toggle')).not.toBeInTheDocument();
+    });
+
+    it('renders "Hours Unavailable" and website fallback link for partial { open_now: false } openingHours', () => {
+      const winery = createMockWinery({
+        openingHours: { open_now: false },
+        website: 'https://sixeightycellars.com',
+      });
+
+      render(<WineryInfoCard winery={winery} isLoading={false} />);
+
+      expect(screen.getByText('Hours Unavailable')).toBeInTheDocument();
+      expect(screen.queryByText('Closed')).not.toBeInTheDocument();
+      expect(screen.getByTestId('schedule-fallback-website')).toHaveAttribute(
+        'href',
+        'https://sixeightycellars.com'
+      );
+      expect(screen.queryByTestId('hours-toggle')).not.toBeInTheDocument();
+    });
+
+    it('renders "Hours Unavailable" and website fallback link for partial { open_now: true, weekday_text: [] } openingHours', () => {
+      const winery = createMockWinery({
+        openingHours: { open_now: true, weekday_text: [] },
+        website: 'https://sixeightycellars.com',
+      });
+
+      render(<WineryInfoCard winery={winery} isLoading={false} />);
+
+      expect(screen.getByText('Hours Unavailable')).toBeInTheDocument();
+      expect(screen.queryByText('Open Now')).not.toBeInTheDocument();
+      expect(screen.getByTestId('schedule-fallback-website')).toHaveAttribute(
+        'href',
+        'https://sixeightycellars.com'
+      );
+      expect(screen.queryByTestId('hours-toggle')).not.toBeInTheDocument();
+    });
+
+    it('renders "Open Now" and "Open 24 hours" for 24/7 periods-only schedule without website fallback link or hours toggle', () => {
+      const winery = createMockWinery({
+        openingHours: {
+          periods: [{ open: { day: 0, hour: 0, minute: 0 } }],
+        },
+        opening_hours_status: 'available',
+        website: 'https://alwaysopenwinery.com',
+      });
+
+      render(<WineryInfoCard winery={winery} isLoading={false} />);
+
+      expect(screen.getByText('Open Now')).toBeInTheDocument();
+      expect(screen.getByText('Open 24 hours')).toBeInTheDocument();
+      expect(screen.queryByTestId('schedule-fallback-website')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('hours-toggle')).not.toBeInTheDocument();
+    });
+
+    it('normalizes bare hostname websites to https hrefs without throwing', () => {
+      const bareHostWinery = createMockWinery({
+        openingHours: null,
+        website: 'drfrankwines.com',
+      });
+
+      expect(() => render(<WineryInfoCard winery={bareHostWinery} isLoading={false} />)).not.toThrow();
+      expect(screen.getByTitle('Email')).toHaveAttribute('href', 'mailto:info@drfrankwines.com');
+      expect(screen.getByTestId('schedule-fallback-website')).toHaveAttribute('href', 'https://drfrankwines.com');
+      expect(screen.getByTitle('Website')).toHaveAttribute('href', 'https://drfrankwines.com');
+    });
+
+    it('suppresses invalid website hrefs and falls back email domain to winery.com without throwing', () => {
+      const invalidUrlWinery = createMockWinery({
+        openingHours: null,
+        website: 'not a valid url',
+      });
+
+      expect(() => render(<WineryInfoCard winery={invalidUrlWinery} isLoading={false} />)).not.toThrow();
+      expect(screen.getByTitle('Email')).toHaveAttribute('href', 'mailto:info@winery.com');
+      expect(screen.queryByTestId('schedule-fallback-website')).not.toBeInTheDocument();
+      expect(screen.queryByTitle('Website')).not.toBeInTheDocument();
+    });
+
+    it('blocks non-http(s) website protocols such as javascript: URIs across all website links', () => {
+      const unsafeSchemeWinery = createMockWinery({
+        openingHours: null,
+        website: 'javascript:alert(1)',
+      });
+
+      expect(() => render(<WineryInfoCard winery={unsafeSchemeWinery} isLoading={false} />)).not.toThrow();
+      expect(screen.getByTitle('Email')).toHaveAttribute('href', 'mailto:info@winery.com');
+      expect(screen.queryByTestId('schedule-fallback-website')).not.toBeInTheDocument();
+      expect(screen.queryByTitle('Website')).not.toBeInTheDocument();
+    });
+  });
 });
 

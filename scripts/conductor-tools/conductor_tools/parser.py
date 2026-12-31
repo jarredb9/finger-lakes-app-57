@@ -29,7 +29,8 @@ CHECKPOINT_HEADER_RE = re.compile(
 )
 EXEMPT_RE = re.compile(r"\[exempt:\s*([a-zA-Z0-9_\-]+)\]", re.IGNORECASE)
 TASK_SHA_RE = re.compile(
-    r"\s*`?(?:\(`?([a-f0-9]{7,40})`?\)|\[(?:commit:\s*|checkpoint:\s*)?`?([a-f0-9]{7,40})`?\])`?\s*$",
+    r"\s*`?(?:\((?:`?[a-f0-9]{7,40}`?\s*,\s*)*`?([a-f0-9]{7,40})`?\)|"
+    r"\[(?:commit:\s*|checkpoint:\s*)?(?:`?[a-f0-9]{7,40}`?\s*,\s*)*`?([a-f0-9]{7,40})`?\])`?\s*$",
     re.IGNORECASE,
 )
 TASK_SHA_BARE_RE = re.compile(r"\s+`?([a-f0-9]{7,40})`?\s*$", re.IGNORECASE)
@@ -210,10 +211,14 @@ def strip_task_annotations(
 ) -> str:
     """Strip `[exempt: ...]`, trailing commit/checkpoint SHAs, and `[checkpoint: ...]` markers."""
     clean = EXEMPT_RE.sub("", text).strip()
-    sha_stripped = TASK_SHA_RE.sub("", clean).strip()
-    if sha_stripped != clean:
+    stripped_any_tag = False
+    while True:
+        sha_stripped = TASK_SHA_RE.sub("", clean).strip()
+        if sha_stripped == clean:
+            break
         clean = sha_stripped
-    elif strip_bare_sha:
+        stripped_any_tag = True
+    if not stripped_any_tag and strip_bare_sha:
         clean = TASK_SHA_BARE_RE.sub("", clean).strip()
     clean = _TRAILING_CHECKPOINT_RE.sub("", clean).strip()
     return _WHITESPACE_RE.sub(" ", clean).strip()

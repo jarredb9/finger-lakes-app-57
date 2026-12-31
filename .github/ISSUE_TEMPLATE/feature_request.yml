@@ -43,9 +43,9 @@ body:
     id: architectural-constraints
     attributes:
       label: Architectural Constraints & Invariants
-      description: Design invariants, state management patterns, migration requirements, or domain terminology (CONTEXT.md).
+      description: Design invariants, state management patterns, migration requirements, or domain terminology (GLOSSARY.md).
       placeholder: |
-        - Preserve canonical domain terminology from CONTEXT.md.
+        - Preserve canonical domain terminology from GLOSSARY.md.
         - Ensure coordinate handling passes through `standardizeWineryData`.
     validations:
       required: false

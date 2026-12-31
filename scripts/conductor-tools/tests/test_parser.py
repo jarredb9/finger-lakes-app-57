@@ -237,6 +237,31 @@ class TestPlanMarkdownParsing(unittest.TestCase):
         self.assertIsNone(tasks[8].commit_sha)
         self.assertEqual(tasks[8].description, "In progress ending in cafe123")
 
+    def test_multi_sha_tags_resolve_latest_commit_and_strip_cleanly(self) -> None:
+        content = (
+            "## Phase 1: Multi-SHA Repairs\n"
+            "- [x] Task: Comma commit bracket [commit: 1a03972, 6e95f34]\n"
+            "- [x] Task: Three backticked SHAs [commit: `1111111`, `2222222`, `3333333`]\n"
+            "- [x] Task: Comma paren SHAs (abcdef0, 89abcdef)\n"
+            "- [x] Task: Comma plain bracket [deadbeef, feedface]\n"
+            "- [x] Task: Adjacent commit tags [commit: 1a03972] [commit: 6e95f34]\n"
+        )
+        tasks = parse_plan_markdown(content)[1].tasks
+        self.assertEqual(tasks[0].commit_sha, "6e95f34")
+        self.assertEqual(tasks[0].description, "Comma commit bracket")
+        self.assertEqual(tasks[1].commit_sha, "3333333")
+        self.assertEqual(tasks[1].description, "Three backticked SHAs")
+        self.assertEqual(tasks[2].commit_sha, "89abcdef")
+        self.assertEqual(tasks[2].description, "Comma paren SHAs")
+        self.assertEqual(tasks[3].commit_sha, "feedface")
+        self.assertEqual(tasks[3].description, "Comma plain bracket")
+        self.assertEqual(tasks[4].commit_sha, "6e95f34")
+        self.assertEqual(tasks[4].description, "Adjacent commit tags")
+        self.assertEqual(
+            strip_task_annotations("Adjacent commit tags [commit: 1a03972] [commit: 6e95f34]"),
+            "Adjacent commit tags",
+        )
+
     def test_review_fixes_attached_to_preceding_phase(self) -> None:
         content = (
             "## Phase 1: Parser [checkpoint: abc1234]\n"

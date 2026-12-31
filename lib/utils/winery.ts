@@ -5,6 +5,7 @@ import {
   OpeningHours,
   OpeningHoursPoint,
   OpeningHoursPeriod,
+  OpeningHoursStatus,
   PlaceReview,
   MapMarkerRpc,
   WineryDetailsRpc,
@@ -264,6 +265,24 @@ export function parseOpeningHoursJson(json: unknown): OpeningHours | null | unde
     result.open_now = openNow;
   }
   return result;
+}
+
+export function hasValidOpeningHours(openingHours: unknown): boolean {
+  const parsed = parseOpeningHoursJson(openingHours);
+  return parsed !== null && parsed !== undefined;
+}
+
+export function parseOpeningHoursStatus(val: unknown): OpeningHoursStatus | null | undefined {
+  if (val === 'available') {
+    return 'available';
+  }
+  if (val === 'unlisted') {
+    return 'unlisted';
+  }
+  if (val === undefined) {
+    return undefined;
+  }
+  return null;
 }
 
 const FREE_PARKING_FLAGS = [
@@ -571,7 +590,32 @@ export const standardizeWineryData = (
     sourceOpeningHoursRaw = record['opening_hours'] !== undefined ? record['opening_hours'] : record['openingHours'];
   }
   const parsedOpeningHours = parseOpeningHoursJson(sourceOpeningHoursRaw);
-  const openingHours = mergeField(parsedOpeningHours, existing?.openingHours);
+  const rawOpeningHoursStatus =
+    record['opening_hours_status'] !== undefined
+      ? record['opening_hours_status']
+      : record['openingHoursStatus'];
+  const incomingStatus = parseOpeningHoursStatus(rawOpeningHoursStatus);
+  const existingValidHours = hasValidOpeningHours(existing?.openingHours)
+    ? (existing?.openingHours ?? null)
+    : null;
+  const existingStatus = parseOpeningHoursStatus(existing?.opening_hours_status) ?? null;
+
+  let openingHours: OpeningHours | null | undefined;
+  let openingHoursStatus: OpeningHoursStatus | null;
+
+  if (parsedOpeningHours !== null && parsedOpeningHours !== undefined) {
+    openingHours = parsedOpeningHours;
+    openingHoursStatus = 'available';
+  } else if (isIncomingEnriched && incomingStatus === 'unlisted') {
+    openingHours = null;
+    openingHoursStatus = 'unlisted';
+  } else if (existingValidHours !== null) {
+    openingHours = existingValidHours;
+    openingHoursStatus = 'available';
+  } else {
+    openingHours = parsedOpeningHours !== undefined ? parsedOpeningHours : existing?.openingHours;
+    openingHoursStatus = existingStatus === 'unlisted' ? 'unlisted' : null;
+  }
   
   let rawReviewsSource: unknown;
   if (isGoogleWinery(source)) {
@@ -626,7 +670,10 @@ export const standardizeWineryData = (
     : (rawWishPriv !== undefined ? rawWishPriv : (existing?.wishlistIsPrivate ?? false));
 
   // Enrichment (Places API v1)
-  const lastEnrichedAt = (typeof record['last_enriched_at'] === 'string' ? record['last_enriched_at'] : undefined) || existing?.last_enriched_at;
+  const lastEnrichedAt =
+    (typeof record['last_enriched_at'] === 'string' ? record['last_enriched_at'] : undefined) ??
+    existing?.last_enriched_at ??
+    (record['last_enriched_at'] === null ? null : undefined);
   
   // Handle generative_summary potentially being an object (from DB) or a string (from Edge Function)
   const rawGenSummary = record['generative_summary'] !== undefined ? record['generative_summary'] : (record['generativeSummary'] !== undefined ? record['generativeSummary'] : existing?.generative_summary);
@@ -734,6 +781,7 @@ export const standardizeWineryData = (
     
     // Complex fields that might be missing in partial updates
     openingHours,
+    opening_hours_status: openingHoursStatus,
     reviews,
     reservable,
     

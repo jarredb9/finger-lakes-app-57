@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { createMockWinery, createMockVisit, createMockMapMarkerRpc } from '@/lib/test-utils/fixtures';
-import { WineryDbId, GooglePlaceId, Winery, VisitWithWinery } from '@/lib/types';
+import { WineryDbId, GooglePlaceId, Winery, VisitWithWinery, toGooglePlaceId } from '@/lib/types';
 import { useWineryStore } from '../wineryStore';
 import { useMapStore } from '../mapStore';
 import { useVisitStore } from '../visitStore';
@@ -904,6 +904,427 @@ describe('WineryDataStore', () => {
       expect(cached).toBeDefined();
       expect(cached?.userVisited).toBe(true);
       expect(useWineryStore.getState().getVisited().map(w => w.id)).toContain('ChIJ_multi_visit_winery');
+    });
+  });
+
+  describe('Pending Background AI Cooldown & Bounded DB Hydration Polling (Issue #75 / ADR-0015)', () => {
+    function requirePlaceId(raw: string): GooglePlaceId {
+      const id = toGooglePlaceId(raw);
+      if (!id) {
+        throw new Error(`Invalid test GooglePlaceId: ${raw}`);
+      }
+      return id;
+    }
+
+    function readOwnField(record: object, key: string): unknown {
+      for (const [entryKey, value] of Object.entries(record)) {
+        if (entryKey === key) {
+          return value;
+        }
+      }
+      return undefined;
+    }
+
+    function isNumberRecord(value: unknown): value is Record<string, number> {
+      if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+        return false;
+      }
+      return Object.values(value).every((entry) => typeof entry === 'number' && Number.isFinite(entry));
+    }
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date('2026-12-29T12:00:00.000Z'));
+      delete process.env.NEXT_PUBLIC_IS_E2E;
+    });
+
+    afterEach(() => {
+      useWineryStore.getState().reset();
+      jest.clearAllTimers();
+      jest.useRealTimers();
+    });
+
+    it('tracks 60s in-memory pendingAiEnrichment cooldown, suppresses repeat invokes, re-allows after expiry, and excludes from partialize', async () => {
+      const placeId = requirePlaceId('ChIJ_pending_cooldown');
+      const initialNow = Date.now();
+
+      mockRpc.mockImplementation((fnName: string) => {
+        if (fnName === 'get_winery_details_by_id') {
+          return Promise.resolve({
+            data: [
+              {
+                id: 501,
+                google_place_id: 'ChIJ_pending_cooldown',
+                name: 'Pending AI Winery',
+                latitude: 42.6,
+                longitude: -76.9,
+                enrichment_tier: 'enriched',
+                opening_hours: { weekday_text: ['Mon: 10am-5pm'] },
+                opening_hours_status: 'available',
+                reviews: [],
+                user_rating_count: 25,
+                generative_summary: null,
+                vibe_tags: [],
+                last_enriched_at: null,
+                visits: [],
+              },
+            ],
+            error: null,
+          });
+        }
+        return Promise.resolve({ data: null, error: null });
+      });
+
+      mockInvoke.mockResolvedValueOnce({
+        data: {
+          id: 501,
+          google_place_id: 'ChIJ_pending_cooldown',
+          name: 'Pending AI Winery',
+          latitude: 42.6,
+          longitude: -76.9,
+          enrichment_tier: 'enriched',
+          opening_hours: { weekday_text: ['Mon: 10am-5pm'] },
+          opening_hours_status: 'available',
+          reviews: [],
+          user_rating_count: 25,
+          generative_summary: null,
+          vibe_tags: [],
+          last_enriched_at: null,
+          ai_enrichment_pending: true,
+        },
+        error: null,
+      });
+
+      await useWineryStore.getState().ensureWineryDetails(placeId);
+      expect(mockInvoke).toHaveBeenCalledTimes(1);
+
+      const pendingRaw = readOwnField(useWineryStore.getState(), 'pendingAiEnrichment');
+      expect(isNumberRecord(pendingRaw)).toBe(true);
+      if (isNumberRecord(pendingRaw)) {
+        expect(pendingRaw['ChIJ_pending_cooldown']).toBeGreaterThanOrEqual(initialNow + 59_000);
+        expect(pendingRaw['ChIJ_pending_cooldown']).toBeLessThanOrEqual(initialNow + 61_000);
+      }
+
+      const persistOptions = useWineryStore.persist.getOptions();
+      expect(typeof persistOptions.partialize).toBe('function');
+      if (typeof persistOptions.partialize === 'function') {
+        const partialized = persistOptions.partialize(useWineryStore.getState());
+        expect(readOwnField(partialized, 'pendingAiEnrichment')).toBeUndefined();
+      }
+
+      await jest.advanceTimersByTimeAsync(15_000);
+      await useWineryStore.getState().ensureWineryDetails(placeId);
+      expect(mockInvoke).toHaveBeenCalledTimes(1);
+
+      await jest.advanceTimersByTimeAsync(46_000);
+      mockInvoke.mockResolvedValueOnce({
+        data: {
+          id: 501,
+          google_place_id: 'ChIJ_pending_cooldown',
+          name: 'Pending AI Winery',
+          latitude: 42.6,
+          longitude: -76.9,
+          enrichment_tier: 'enriched',
+          opening_hours: { weekday_text: ['Mon: 10am-5pm'] },
+          opening_hours_status: 'available',
+          reviews: [],
+          user_rating_count: 25,
+          generative_summary: 'Fresh Gemini story.',
+          vibe_tags: ['Scenic'],
+          last_enriched_at: new Date().toISOString(),
+        },
+        error: null,
+      });
+
+      await useWineryStore.getState().ensureWineryDetails(placeId);
+      expect(mockInvoke).toHaveBeenCalledTimes(2);
+
+      const pendingAfter = readOwnField(useWineryStore.getState(), 'pendingAiEnrichment');
+      expect(isNumberRecord(pendingAfter)).toBe(true);
+      if (isNumberRecord(pendingAfter)) {
+        expect(pendingAfter['ChIJ_pending_cooldown']).toBeUndefined();
+      }
+    });
+
+    it('executes bounded DB-only polls at 4s and 10s, hydrates generative_summary in-place, and cancels the 20s poll early', async () => {
+      const placeId = requirePlaceId('ChIJ_poll_early_stop');
+      let pollCallCount = 0;
+
+      mockRpc.mockImplementation((fnName: string) => {
+        if (fnName === 'get_winery_details_by_id') {
+          pollCallCount += 1;
+          if (pollCallCount === 1) {
+            return Promise.resolve({
+              data: [
+                {
+                  id: 502,
+                  google_place_id: 'ChIJ_poll_early_stop',
+                  name: 'Poll Early Stop Winery',
+                  latitude: 42.6,
+                  longitude: -76.9,
+                  enrichment_tier: 'enriched',
+                  opening_hours: { weekday_text: ['Mon: 10am-5pm'] },
+                  opening_hours_status: 'available',
+                  reviews: [],
+                  user_rating_count: 15,
+                  generative_summary: null,
+                  vibe_tags: [],
+                  last_enriched_at: null,
+                  visits: [],
+                },
+              ],
+              error: null,
+            });
+          }
+          return Promise.resolve({
+            data: [
+              {
+                id: 502,
+                google_place_id: 'ChIJ_poll_early_stop',
+                name: 'Poll Early Stop Winery',
+                latitude: 42.6,
+                longitude: -76.9,
+                enrichment_tier: 'enriched',
+                opening_hours: { weekday_text: ['Mon: 10am-5pm'] },
+                opening_hours_status: 'available',
+                reviews: [],
+                user_rating_count: 15,
+                generative_summary: { overview: { text: 'Background Gemini story.' } },
+                vibe_tags: ['Lake Views'],
+                last_enriched_at: '2026-12-29T12:00:10.000Z',
+                visits: [],
+              },
+            ],
+            error: null,
+          });
+        }
+        return Promise.resolve({ data: null, error: null });
+      });
+
+      mockInvoke.mockResolvedValueOnce({
+        data: {
+          id: 502,
+          google_place_id: 'ChIJ_poll_early_stop',
+          name: 'Poll Early Stop Winery',
+          latitude: 42.6,
+          longitude: -76.9,
+          enrichment_tier: 'enriched',
+          opening_hours: { weekday_text: ['Mon: 10am-5pm'] },
+          opening_hours_status: 'available',
+          reviews: [],
+          user_rating_count: 15,
+          generative_summary: null,
+          vibe_tags: [],
+          last_enriched_at: null,
+          ai_enrichment_pending: true,
+        },
+        error: null,
+      });
+
+      await useWineryStore.getState().ensureWineryDetails(placeId);
+
+      await jest.advanceTimersByTimeAsync(3_900);
+      expect(pollCallCount).toBe(0);
+
+      await jest.advanceTimersByTimeAsync(100);
+      expect(pollCallCount).toBe(1);
+      expect(mockRpc).toHaveBeenCalledWith('get_winery_details_by_id', { p_winery_id: 502 });
+      const pendingAt4s = readOwnField(useWineryStore.getState(), 'pendingAiEnrichment');
+      expect(isNumberRecord(pendingAt4s)).toBe(true);
+      if (isNumberRecord(pendingAt4s)) {
+        expect(pendingAt4s['ChIJ_poll_early_stop']).toBeDefined();
+      }
+
+      await jest.advanceTimersByTimeAsync(6_000);
+      expect(pollCallCount).toBe(2);
+      const hydrated = useWineryStore.getState().getWinery('ChIJ_poll_early_stop');
+      expect(hydrated?.generative_summary).toBe('Background Gemini story.');
+      expect(hydrated?.vibe_tags).toEqual(['Lake Views']);
+      const pendingAt10s = readOwnField(useWineryStore.getState(), 'pendingAiEnrichment');
+      expect(isNumberRecord(pendingAt10s)).toBe(true);
+      if (isNumberRecord(pendingAt10s)) {
+        expect(pendingAt10s['ChIJ_poll_early_stop']).toBeUndefined();
+      }
+
+      await jest.advanceTimersByTimeAsync(15_000);
+      expect(pollCallCount).toBe(2);
+      expect(mockInvoke).toHaveBeenCalledTimes(1);
+    });
+
+    it('caps DB-only polling strictly at 3 attempts (4s, 10s, 20s) and cancels pending polls on reset()', async () => {
+      const boundedId = requirePlaceId('ChIJ_poll_bounded');
+      let boundedPollCalls = 0;
+
+      mockRpc.mockImplementation((fnName: string) => {
+        if (fnName === 'get_winery_details_by_id') {
+          boundedPollCalls += 1;
+          return Promise.resolve({
+            data: [
+              {
+                id: 503,
+                google_place_id: 'ChIJ_poll_bounded',
+                name: 'Poll Bounded Winery',
+                latitude: 42.6,
+                longitude: -76.9,
+                enrichment_tier: 'enriched',
+                opening_hours: { weekday_text: ['Mon: 10am-5pm'] },
+                opening_hours_status: 'available',
+                reviews: [],
+                user_rating_count: 10,
+                generative_summary: null,
+                vibe_tags: [],
+                last_enriched_at: null,
+                visits: [],
+              },
+            ],
+            error: null,
+          });
+        }
+        return Promise.resolve({ data: null, error: null });
+      });
+
+      mockInvoke.mockResolvedValueOnce({
+        data: {
+          id: 503,
+          google_place_id: 'ChIJ_poll_bounded',
+          name: 'Poll Bounded Winery',
+          latitude: 42.6,
+          longitude: -76.9,
+          enrichment_tier: 'enriched',
+          opening_hours: { weekday_text: ['Mon: 10am-5pm'] },
+          opening_hours_status: 'available',
+          reviews: [],
+          user_rating_count: 10,
+          generative_summary: null,
+          vibe_tags: [],
+          last_enriched_at: null,
+          ai_enrichment_pending: true,
+        },
+        error: null,
+      });
+
+      await useWineryStore.getState().ensureWineryDetails(boundedId);
+
+      await jest.advanceTimersByTimeAsync(4_000);
+      expect(boundedPollCalls).toBe(1);
+
+      await jest.advanceTimersByTimeAsync(6_000);
+      expect(boundedPollCalls).toBe(2);
+
+      await jest.advanceTimersByTimeAsync(10_000);
+      expect(boundedPollCalls).toBe(3);
+
+      await jest.advanceTimersByTimeAsync(40_000);
+      expect(boundedPollCalls).toBe(3);
+      expect(mockInvoke).toHaveBeenCalledTimes(1);
+
+      mockRpc.mockClear();
+      mockInvoke.mockClear();
+      let resetPollCalls = 0;
+      mockRpc.mockImplementation((fnName: string) => {
+        if (fnName === 'get_winery_details_by_id') {
+          resetPollCalls += 1;
+        }
+        return Promise.resolve({ data: null, error: null });
+      });
+      mockInvoke.mockResolvedValueOnce({
+        data: {
+          id: 504,
+          google_place_id: 'ChIJ_poll_reset',
+          name: 'Poll Reset Winery',
+          latitude: 42.6,
+          longitude: -76.9,
+          enrichment_tier: 'enriched',
+          opening_hours: { weekday_text: ['Mon: 10am-5pm'] },
+          opening_hours_status: 'available',
+          reviews: [],
+          user_rating_count: 10,
+          generative_summary: null,
+          vibe_tags: [],
+          last_enriched_at: null,
+          ai_enrichment_pending: true,
+        },
+        error: null,
+      });
+
+      await useWineryStore.getState().ensureWineryDetails(requirePlaceId('ChIJ_poll_reset'));
+      useWineryStore.getState().reset();
+      expect(readOwnField(useWineryStore.getState(), 'pendingAiEnrichment')).toEqual({});
+
+      await jest.advanceTimersByTimeAsync(25_000);
+      expect(resetPollCalls).toBe(0);
+    });
+
+    it('reactively evicts pendingAiEnrichment at 60s TTL expiry when background Gemini fails without requiring another fetch', async () => {
+      const placeId = requirePlaceId('ChIJ_pending_ttl_evict');
+
+      mockRpc.mockImplementation((fnName: string) => {
+        if (fnName === 'get_winery_details_by_id') {
+          return Promise.resolve({
+            data: [
+              {
+                id: 505,
+                google_place_id: 'ChIJ_pending_ttl_evict',
+                name: 'TTL Eviction Winery',
+                latitude: 42.6,
+                longitude: -76.9,
+                enrichment_tier: 'enriched',
+                opening_hours: { weekday_text: ['Mon: 10am-5pm'] },
+                opening_hours_status: 'available',
+                reviews: [],
+                user_rating_count: 10,
+                generative_summary: null,
+                vibe_tags: [],
+                last_enriched_at: null,
+                visits: [],
+              },
+            ],
+            error: null,
+          });
+        }
+        return Promise.resolve({ data: null, error: null });
+      });
+
+      mockInvoke.mockResolvedValueOnce({
+        data: {
+          id: 505,
+          google_place_id: 'ChIJ_pending_ttl_evict',
+          name: 'TTL Eviction Winery',
+          latitude: 42.6,
+          longitude: -76.9,
+          enrichment_tier: 'enriched',
+          opening_hours: { weekday_text: ['Mon: 10am-5pm'] },
+          opening_hours_status: 'available',
+          reviews: [],
+          user_rating_count: 10,
+          generative_summary: null,
+          vibe_tags: [],
+          last_enriched_at: null,
+          ai_enrichment_pending: true,
+        },
+        error: null,
+      });
+
+      const observedPendingStates: Array<boolean> = [];
+      const unsubscribe = useWineryStore.subscribe((state) => {
+        observedPendingStates.push('ChIJ_pending_ttl_evict' in state.pendingAiEnrichment);
+      });
+
+      try {
+        await useWineryStore.getState().ensureWineryDetails(placeId);
+        expect(useWineryStore.getState().pendingAiEnrichment['ChIJ_pending_ttl_evict']).toBeDefined();
+
+        // Advance past all 3 bounded DB polls (20s) up to just before 60s expiry
+        await jest.advanceTimersByTimeAsync(59_999);
+        expect(useWineryStore.getState().pendingAiEnrichment['ChIJ_pending_ttl_evict']).toBeDefined();
+
+        // Cross the 60s TTL boundary — store must reactively prune the key and notify subscribers
+        await jest.advanceTimersByTimeAsync(1);
+        expect(useWineryStore.getState().pendingAiEnrichment['ChIJ_pending_ttl_evict']).toBeUndefined();
+        expect(observedPendingStates[observedPendingStates.length - 1]).toBe(false);
+      } finally {
+        unsubscribe();
+      }
     });
   });
 });
