@@ -36,6 +36,138 @@ export function createMockRequest(
   });
 }
 
+const FORBIDDEN_DOWNSTREAM_SUBSTRINGS = [
+  'places.googleapis.com',
+  'generativelanguage.googleapis.com',
+  '/rest/v1/wineries',
+  '/rpc/bulk_upsert_wineries',
+];
+
+const MOCK_GOTRUE_USER_ID = '11111111-1111-4111-8111-111111111111';
+
+interface ExactEnvStub {
+  restore: () => void;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function stubExactDenoEnv(vars: Record<string, string | undefined>): ExactEnvStub {
+  const envStub = stub(Deno.env, 'get', (key: string) =>
+    Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : undefined
+  );
+  return {
+    restore: () => envStub.restore(),
+  };
+}
+
+function assertSecurityCorsHeaders(res: Response): void {
+  assertEquals(
+    res.headers.get('Access-Control-Allow-Origin'),
+    '*',
+    'Expected Access-Control-Allow-Origin header to be "*"',
+  );
+  const allowHeaders = (res.headers.get('Access-Control-Allow-Headers') ?? '').toLowerCase();
+  assertEquals(
+    allowHeaders.includes('authorization'),
+    true,
+    `Expected Access-Control-Allow-Headers to include "authorization", got "${allowHeaders}"`,
+  );
+  assertEquals(
+    allowHeaders.includes('x-skip-sw-interception'),
+    true,
+    `Expected Access-Control-Allow-Headers to include "x-skip-sw-interception", got "${allowHeaders}"`,
+  );
+}
+
+function assertNoDownstreamCalls(calledUrls: string[]): void {
+  for (const forbidden of FORBIDDEN_DOWNSTREAM_SUBSTRINGS) {
+    assertEquals(
+      calledUrls.some((url) => url.includes(forbidden)),
+      false,
+      `Expected zero downstream calls containing "${forbidden}", got: ${calledUrls.join(', ')}`,
+    );
+  }
+}
+
+function assertJsonErrorMatches(body: unknown, pattern: RegExp, label?: string): void {
+  assertEquals(isRecord(body), true, `Expected JSON object response${label ? ` for ${label}` : ''}`);
+  const errorValue = isRecord(body) ? body.error : undefined;
+  assertEquals(
+    typeof errorValue === 'string' && pattern.test(errorValue),
+    true,
+    `Expected error matching ${pattern}${label ? ` for ${label}` : ''}, got: ${String(errorValue)}`,
+  );
+}
+
+function extractHeaderFromFetch(
+  input: string | URL | Request,
+  init: RequestInit | undefined,
+  name: string,
+): string | null {
+  const target = name.toLowerCase();
+  if (init?.headers) {
+    if (init.headers instanceof Headers) {
+      return init.headers.get(target);
+    }
+    if (Array.isArray(init.headers)) {
+      const entry = init.headers.find(([key]) => key.toLowerCase() === target);
+      return entry ? entry[1] : null;
+    }
+    for (const [key, value] of Object.entries(init.headers)) {
+      if (key.toLowerCase() === target && typeof value === 'string') {
+        return value;
+      }
+    }
+  }
+  if (input instanceof Request) {
+    return input.headers.get(target);
+  }
+  return null;
+}
+
+function createRawAuthHeaderRequest(
+  url: string,
+  rawAuthHeader: string,
+  body: Record<string, unknown>,
+): { req: Request; restore: () => void } {
+  const req = createMockRequest(url, { body, authHeader: null });
+  const headerStub = stub(req.headers, 'get', (name: string) =>
+    name.toLowerCase() === 'authorization' ? rawAuthHeader : null
+  );
+  return {
+    req,
+    restore: () => headerStub.restore(),
+  };
+}
+
+function createMockGoTrueUser(): Record<string, unknown> {
+  return {
+    id: MOCK_GOTRUE_USER_ID,
+    aud: 'authenticated',
+    role: 'authenticated',
+    email: 'test@example.com',
+  };
+}
+
+function assertNoEnvLeak(body: unknown, secrets: string[], label: string): void {
+  const errorText = isRecord(body) && typeof body.error === 'string' ? body.error : '';
+  assertEquals(errorText.trim().length > 0, true, `Expected non-empty error for ${label}`);
+  for (const forbidden of [
+    'SUPABASE_URL',
+    'SUPABASE_ANON_KEY',
+    'SUPABASE_SERVICE_ROLE_KEY',
+    ...secrets,
+  ]) {
+    assertEquals(
+      errorText.includes(forbidden),
+      false,
+      `Expected error for ${label} not to leak "${forbidden}"`,
+    );
+  }
+}
+
 // ============================================================================
 // 1. search-wineries Bearer Token Authentication Gate
 // ============================================================================
@@ -61,8 +193,10 @@ Deno.test("search-wineries auth - returns 401 when Authorization header is missi
 
     const res = await searchWineriesHandler(req);
     assertEquals(res.status, 401);
-    const data = await res.json();
-    assertEquals(data.error?.toLowerCase().includes("unauthorized"), true);
+    assertSecurityCorsHeaders(res);
+    const data: unknown = await res.json();
+    assertJsonErrorMatches(data, /unauthorized/i);
+    assertNoDownstreamCalls(fetchStub.calls.map((c) => c.args[0].toString()));
   } finally {
     envStub.restore();
     fetchStub.restore();
@@ -76,11 +210,13 @@ Deno.test("search-wineries auth - returns 401 when Authorization Bearer token is
     SUPABASE_SERVICE_ROLE_KEY: "test-role-key",
   });
 
+  const calledUrls: string[] = [];
   const fetchStub = stub(
     globalThis,
     "fetch",
     (url: string | URL | Request) => {
       const urlStr = url.toString();
+      calledUrls.push(urlStr);
       if (urlStr.includes("/auth/v1/user")) {
         return Promise.resolve(
           new Response(JSON.stringify({ message: "Invalid token" }), { status: 401 })
@@ -98,11 +234,311 @@ Deno.test("search-wineries auth - returns 401 when Authorization Bearer token is
 
     const res = await searchWineriesHandler(req);
     assertEquals(res.status, 401);
-    const data = await res.json();
-    assertEquals(data.error?.toLowerCase().includes("unauthorized"), true);
+    assertSecurityCorsHeaders(res);
+    const data: unknown = await res.json();
+    assertJsonErrorMatches(data, /unauthorized/i);
+    assertNoDownstreamCalls(calledUrls);
   } finally {
     envStub.restore();
     fetchStub.restore();
+  }
+});
+
+Deno.test('search-wineries auth - rejects malformed, blank, non-Bearer, and embedded-whitespace headers with 401 and zero fetch calls', async () => {
+  const invalidCases: Array<{ label: string; header: string; raw: boolean }> = [
+    { label: 'bare Bearer', header: 'Bearer', raw: false },
+    { label: 'blank Bearer', header: 'Bearer   ', raw: false },
+    { label: 'Basic scheme', header: 'Basic dXNlcjpwYXNz', raw: false },
+    { label: 'embedded space', header: 'Bearer tok1 tok2', raw: false },
+    { label: 'embedded newline', header: 'Bearer tok1\ntok2', raw: true },
+  ];
+
+  for (const testCase of invalidCases) {
+    const envStub = stubExactDenoEnv({
+      GOOGLE_MAPS_API_KEY: 'test-key',
+      SUPABASE_URL: 'https://test.supabase.co',
+      SUPABASE_ANON_KEY: 'test-anon-key',
+      SUPABASE_SERVICE_ROLE_KEY: 'test-role-key',
+    });
+    const fetchStub = stub(
+      globalThis,
+      'fetch',
+      () => Promise.reject(new Error(`Unexpected fetch for ${testCase.label}`)),
+    );
+    const rawReq = testCase.raw
+      ? createRawAuthHeaderRequest('https://test.com', testCase.header, { query: 'test winery' })
+      : null;
+    const req = rawReq
+      ? rawReq.req
+      : createMockRequest('https://test.com', {
+          body: { query: 'test winery' },
+          authHeader: testCase.header,
+        });
+
+    try {
+      const res = await searchWineriesHandler(req);
+      assertEquals(res.status, 401, `Expected 401 for ${testCase.label}`);
+      assertSecurityCorsHeaders(res);
+      const data: unknown = await res.json();
+      assertJsonErrorMatches(data, /unauthorized/i, testCase.label);
+      assertEquals(fetchStub.calls.length, 0, `Expected zero fetch calls for ${testCase.label}`);
+    } finally {
+      if (rawReq) {
+        rawReq.restore();
+      }
+      fetchStub.restore();
+      envStub.restore();
+    }
+  }
+});
+
+Deno.test('search-wineries auth - returns 401 with CORS headers and zero downstream calls when GoTrue 200 omits user.id', async () => {
+  const envStub = stubExactDenoEnv({
+    GOOGLE_MAPS_API_KEY: 'test-key',
+    SUPABASE_URL: 'https://test.supabase.co',
+    SUPABASE_ANON_KEY: 'test-anon-key',
+    SUPABASE_SERVICE_ROLE_KEY: 'test-role-key',
+  });
+  const calledUrls: string[] = [];
+  const fetchStub = stub(
+    globalThis,
+    'fetch',
+    (url: string | URL | Request) => {
+      const urlStr = url.toString();
+      calledUrls.push(urlStr);
+      if (urlStr.includes('/auth/v1/user')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ email: 'no-id@example.com' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify({ places: [] }), { status: 200 }));
+    },
+  );
+
+  try {
+    const req = createMockRequest('https://test.com', {
+      body: { query: 'test winery' },
+      authHeader: 'Bearer valid-format-token',
+    });
+    const res = await searchWineriesHandler(req);
+    assertEquals(res.status, 401);
+    assertSecurityCorsHeaders(res);
+    const data: unknown = await res.json();
+    assertJsonErrorMatches(data, /unauthorized/i);
+    assertNoDownstreamCalls(calledUrls);
+  } finally {
+    fetchStub.restore();
+    envStub.restore();
+  }
+});
+
+Deno.test('search-wineries auth - accepts lowercase bearer valid token', async () => {
+  const envStub = stubExactDenoEnv({
+    GOOGLE_MAPS_API_KEY: 'test-key',
+    SUPABASE_URL: 'https://test.supabase.co',
+    SUPABASE_ANON_KEY: 'test-anon-key',
+    SUPABASE_SERVICE_ROLE_KEY: 'test-role-key',
+  });
+  const captured: { authHeader: string | null } = { authHeader: null };
+  const fetchStub = stub(
+    globalThis,
+    'fetch',
+    (input: string | URL | Request, init?: RequestInit) => {
+      const urlStr = input.toString();
+      if (urlStr.includes('/auth/v1/user')) {
+        captured.authHeader = extractHeaderFromFetch(input, init, 'authorization');
+        return Promise.resolve(
+          new Response(JSON.stringify(createMockGoTrueUser()), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      if (urlStr.includes('places.googleapis.com')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ places: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected fetch to ${urlStr}`));
+    },
+  );
+
+  try {
+    const req = createMockRequest('https://test.com', {
+      body: { query: 'test winery' },
+      authHeader: 'bearer valid-user-token',
+    });
+    const res = await searchWineriesHandler(req);
+    assertEquals(res.status, 200);
+    assertEquals(
+      typeof captured.authHeader === 'string' && captured.authHeader.toLowerCase() === 'bearer valid-user-token',
+      true,
+      `Expected Authorization header matching Bearer valid-user-token, got: ${String(captured.authHeader)}`,
+    );
+  } finally {
+    fetchStub.restore();
+    envStub.restore();
+  }
+});
+
+Deno.test('search-wineries auth - returns 500 with CORS headers and zero downstream calls when Supabase env vars are missing or blank', async () => {
+  const envCases: Array<{ label: string; vars: Record<string, string | undefined> }> = [
+    {
+      label: 'SUPABASE_URL omitted',
+      vars: {
+        GOOGLE_MAPS_API_KEY: 'test-key',
+        SUPABASE_ANON_KEY: 'test-anon-key',
+        SUPABASE_SERVICE_ROLE_KEY: 'test-role-key',
+      },
+    },
+    {
+      label: 'SUPABASE_URL blank',
+      vars: {
+        GOOGLE_MAPS_API_KEY: 'test-key',
+        SUPABASE_URL: '   ',
+        SUPABASE_ANON_KEY: 'test-anon-key',
+        SUPABASE_SERVICE_ROLE_KEY: 'test-role-key',
+      },
+    },
+    {
+      label: 'both keys omitted',
+      vars: {
+        GOOGLE_MAPS_API_KEY: 'test-key',
+        SUPABASE_URL: 'https://test.supabase.co',
+      },
+    },
+    {
+      label: 'both keys blank',
+      vars: {
+        GOOGLE_MAPS_API_KEY: 'test-key',
+        SUPABASE_URL: 'https://test.supabase.co',
+        SUPABASE_ANON_KEY: '',
+        SUPABASE_SERVICE_ROLE_KEY: '   ',
+      },
+    },
+  ];
+
+  for (const envCase of envCases) {
+    const envStub = stubExactDenoEnv(envCase.vars);
+    const consoleErrorStub = stub(console, 'error', () => undefined);
+    const fetchStub = stub(
+      globalThis,
+      'fetch',
+      () => Promise.reject(new Error(`Unexpected fetch for ${envCase.label}`)),
+    );
+
+    try {
+      const req = createMockRequest('https://test.com', {
+        body: { query: 'test winery' },
+        authHeader: 'Bearer valid-user-token',
+      });
+      const res = await searchWineriesHandler(req);
+      assertEquals(res.status, 500, `Expected 500 for ${envCase.label}`);
+      assertSecurityCorsHeaders(res);
+      const data: unknown = await res.json();
+      assertNoEnvLeak(data, ['test-anon-key', 'test-role-key', 'https://test.supabase.co'], envCase.label);
+      assertEquals(fetchStub.calls.length, 0, `Expected zero fetch calls for ${envCase.label}`);
+    } finally {
+      fetchStub.restore();
+      consoleErrorStub.restore();
+      envStub.restore();
+    }
+  }
+});
+
+Deno.test('search-wineries auth - fails closed with 503 and zero downstream calls on GoTrue 500, 429, or fetch error', async () => {
+  const failureCases: Array<{ label: string; handler: () => Promise<Response> }> = [
+    {
+      label: 'GoTrue 500',
+      handler: () => Promise.resolve(
+        new Response(JSON.stringify({ message: 'Internal error' }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    },
+    {
+      label: 'GoTrue 429',
+      handler: () => Promise.resolve(
+        new Response(JSON.stringify({ message: 'Rate limited' }), {
+          status: 429,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    },
+    {
+      label: 'fetch network error',
+      handler: () => Promise.reject(new TypeError('Failed to fetch')),
+    },
+  ];
+
+  for (const failureCase of failureCases) {
+    const envStub = stubExactDenoEnv({
+      GOOGLE_MAPS_API_KEY: 'test-key',
+      SUPABASE_URL: 'https://test.supabase.co',
+      SUPABASE_ANON_KEY: 'test-anon-key',
+      SUPABASE_SERVICE_ROLE_KEY: 'test-role-key',
+    });
+    const consoleErrorStub = stub(console, 'error', () => undefined);
+    const calledUrls: string[] = [];
+    const fetchStub = stub(
+      globalThis,
+      'fetch',
+      (input: string | URL | Request) => {
+        const urlStr = input.toString();
+        calledUrls.push(urlStr);
+        if (urlStr.includes('/auth/v1/user')) {
+          return failureCase.handler();
+        }
+        return Promise.resolve(new Response(JSON.stringify({ places: [] }), { status: 200 }));
+      },
+    );
+
+    try {
+      const req = createMockRequest('https://test.com', {
+        body: { query: 'test winery' },
+        authHeader: 'Bearer valid-user-token',
+      });
+      const res = await searchWineriesHandler(req);
+      assertEquals(res.status, 503, `Expected 503 for ${failureCase.label}`);
+      assertSecurityCorsHeaders(res);
+      const data: unknown = await res.json();
+      assertJsonErrorMatches(data, /unavailable/i, failureCase.label);
+      assertNoDownstreamCalls(calledUrls);
+    } finally {
+      fetchStub.restore();
+      consoleErrorStub.restore();
+      envStub.restore();
+    }
+  }
+});
+
+Deno.test('search-wineries auth - allows unauthenticated OPTIONS preflight with 200 and CORS headers', async () => {
+  const envStub = stubExactDenoEnv({});
+  const fetchStub = stub(
+    globalThis,
+    'fetch',
+    () => Promise.reject(new Error('Unexpected fetch on OPTIONS preflight')),
+  );
+
+  try {
+    const req = createMockRequest('https://test.com', {
+      method: 'OPTIONS',
+      authHeader: null,
+    });
+    const res = await searchWineriesHandler(req);
+    assertEquals(res.status, 200);
+    assertSecurityCorsHeaders(res);
+    assertEquals(fetchStub.calls.length, 0);
+  } finally {
+    fetchStub.restore();
+    envStub.restore();
   }
 });
 
@@ -111,18 +547,23 @@ Deno.test("search-wineries auth - returns 401 when Authorization Bearer token is
 // ============================================================================
 
 Deno.test("get-winery-details auth - returns 401 when Authorization header is missing", async () => {
+  const edgeRuntime = installEdgeRuntimeStub();
   const envStub = mockDenoEnv({
     GOOGLE_MAPS_API_KEY: "test-key",
     SUPABASE_URL: "https://test.supabase.co",
     SUPABASE_SERVICE_ROLE_KEY: "test-role-key",
   });
 
+  const calledUrls: string[] = [];
   const fetchStub = stub(
     globalThis,
     "fetch",
-    () => Promise.resolve(
-      new Response(JSON.stringify({ id: 123, google_place_id: "ChIJtest", enrichment_tier: "enriched" }), { status: 200 })
-    )
+    (url: string | URL | Request) => {
+      calledUrls.push(url.toString());
+      return Promise.resolve(
+        new Response(JSON.stringify({ id: 123, google_place_id: "ChIJtest", enrichment_tier: "enriched" }), { status: 200 })
+      );
+    }
   );
 
   try {
@@ -133,26 +574,34 @@ Deno.test("get-winery-details auth - returns 401 when Authorization header is mi
 
     const res = await getWineryDetailsHandler(req);
     assertEquals(res.status, 401);
-    const data = await res.json();
-    assertEquals(data.error?.toLowerCase().includes("unauthorized"), true);
+    assertSecurityCorsHeaders(res);
+    const data: unknown = await res.json();
+    assertJsonErrorMatches(data, /unauthorized/i);
+    assertNoDownstreamCalls(calledUrls);
+    assertEquals(edgeRuntime.pendingTasks.length, 0);
   } finally {
+    await Promise.allSettled(edgeRuntime.pendingTasks);
+    edgeRuntime.restore();
     envStub.restore();
     fetchStub.restore();
   }
 });
 
 Deno.test("get-winery-details auth - returns 401 when Authorization Bearer token is invalid", async () => {
+  const edgeRuntime = installEdgeRuntimeStub();
   const envStub = mockDenoEnv({
     GOOGLE_MAPS_API_KEY: "test-key",
     SUPABASE_URL: "https://test.supabase.co",
     SUPABASE_SERVICE_ROLE_KEY: "test-role-key",
   });
 
+  const calledUrls: string[] = [];
   const fetchStub = stub(
     globalThis,
     "fetch",
     (url: string | URL | Request) => {
       const urlStr = url.toString();
+      calledUrls.push(urlStr);
       if (urlStr.includes("/auth/v1/user")) {
         return Promise.resolve(
           new Response(JSON.stringify({ message: "Invalid token" }), { status: 401 })
@@ -172,11 +621,354 @@ Deno.test("get-winery-details auth - returns 401 when Authorization Bearer token
 
     const res = await getWineryDetailsHandler(req);
     assertEquals(res.status, 401);
-    const data = await res.json();
-    assertEquals(data.error?.toLowerCase().includes("unauthorized"), true);
+    assertSecurityCorsHeaders(res);
+    const data: unknown = await res.json();
+    assertJsonErrorMatches(data, /unauthorized/i);
+    assertNoDownstreamCalls(calledUrls);
+    assertEquals(edgeRuntime.pendingTasks.length, 0);
   } finally {
+    await Promise.allSettled(edgeRuntime.pendingTasks);
+    edgeRuntime.restore();
     envStub.restore();
     fetchStub.restore();
+  }
+});
+
+Deno.test('get-winery-details auth - rejects malformed, blank, non-Bearer, and embedded-whitespace headers with 401 and zero fetch or background tasks', async () => {
+  const invalidCases: Array<{ label: string; header: string; raw: boolean }> = [
+    { label: 'bare Bearer', header: 'Bearer', raw: false },
+    { label: 'blank Bearer', header: 'Bearer   ', raw: false },
+    { label: 'Basic scheme', header: 'Basic dXNlcjpwYXNz', raw: false },
+    { label: 'embedded space', header: 'Bearer tok1 tok2', raw: false },
+    { label: 'embedded newline', header: 'Bearer tok1\ntok2', raw: true },
+  ];
+
+  for (const testCase of invalidCases) {
+    const edgeRuntime = installEdgeRuntimeStub();
+    const envStub = stubExactDenoEnv({
+      GOOGLE_MAPS_API_KEY: 'test-key',
+      SUPABASE_URL: 'https://test.supabase.co',
+      SUPABASE_ANON_KEY: 'test-anon-key',
+      SUPABASE_SERVICE_ROLE_KEY: 'test-role-key',
+    });
+    const fetchStub = stub(
+      globalThis,
+      'fetch',
+      () => Promise.reject(new Error(`Unexpected fetch for ${testCase.label}`)),
+    );
+    const rawReq = testCase.raw
+      ? createRawAuthHeaderRequest('https://test.com', testCase.header, { placeId: 'ChIJtest' })
+      : null;
+    const req = rawReq
+      ? rawReq.req
+      : createMockRequest('https://test.com', {
+          body: { placeId: 'ChIJtest' },
+          authHeader: testCase.header,
+        });
+
+    try {
+      const res = await getWineryDetailsHandler(req);
+      assertEquals(res.status, 401, `Expected 401 for ${testCase.label}`);
+      assertSecurityCorsHeaders(res);
+      const data: unknown = await res.json();
+      assertJsonErrorMatches(data, /unauthorized/i, testCase.label);
+      assertEquals(fetchStub.calls.length, 0, `Expected zero fetch calls for ${testCase.label}`);
+      assertEquals(edgeRuntime.pendingTasks.length, 0, `Expected zero background tasks for ${testCase.label}`);
+    } finally {
+      if (rawReq) {
+        rawReq.restore();
+      }
+      await Promise.allSettled(edgeRuntime.pendingTasks);
+      edgeRuntime.restore();
+      fetchStub.restore();
+      envStub.restore();
+    }
+  }
+});
+
+Deno.test('get-winery-details auth - returns 401 with CORS headers and zero downstream or background tasks when GoTrue 200 omits user.id', async () => {
+  const edgeRuntime = installEdgeRuntimeStub();
+  const envStub = stubExactDenoEnv({
+    GOOGLE_MAPS_API_KEY: 'test-key',
+    SUPABASE_URL: 'https://test.supabase.co',
+    SUPABASE_ANON_KEY: 'test-anon-key',
+    SUPABASE_SERVICE_ROLE_KEY: 'test-role-key',
+  });
+  const calledUrls: string[] = [];
+  const fetchStub = stub(
+    globalThis,
+    'fetch',
+    (url: string | URL | Request) => {
+      const urlStr = url.toString();
+      calledUrls.push(urlStr);
+      if (urlStr.includes('/auth/v1/user')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ email: 'no-id@example.com' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ id: 123, google_place_id: 'ChIJtest', enrichment_tier: 'enriched' }), {
+          status: 200,
+        }),
+      );
+    },
+  );
+
+  try {
+    const req = createMockRequest('https://test.com', {
+      body: { placeId: 'ChIJtest' },
+      authHeader: 'Bearer valid-format-token',
+    });
+    const res = await getWineryDetailsHandler(req);
+    assertEquals(res.status, 401);
+    assertSecurityCorsHeaders(res);
+    const data: unknown = await res.json();
+    assertJsonErrorMatches(data, /unauthorized/i);
+    assertNoDownstreamCalls(calledUrls);
+    assertEquals(edgeRuntime.pendingTasks.length, 0);
+  } finally {
+    await Promise.allSettled(edgeRuntime.pendingTasks);
+    edgeRuntime.restore();
+    fetchStub.restore();
+    envStub.restore();
+  }
+});
+
+Deno.test('get-winery-details auth - accepts lowercase bearer valid token', async () => {
+  const edgeRuntime = installEdgeRuntimeStub();
+  const envStub = stubExactDenoEnv({
+    GOOGLE_MAPS_API_KEY: 'test-key',
+    SUPABASE_URL: 'https://test.supabase.co',
+    SUPABASE_ANON_KEY: 'test-anon-key',
+    SUPABASE_SERVICE_ROLE_KEY: 'test-role-key',
+  });
+  const captured: { authHeader: string | null } = { authHeader: null };
+  const fetchStub = stub(
+    globalThis,
+    'fetch',
+    (input: string | URL | Request, init?: RequestInit) => {
+      const urlStr = input.toString();
+      if (urlStr.includes('/auth/v1/user')) {
+        captured.authHeader = extractHeaderFromFetch(input, init, 'authorization');
+        return Promise.resolve(
+          new Response(JSON.stringify(createMockGoTrueUser()), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      if (urlStr.includes('/rest/v1/wineries')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              id: 123,
+              google_place_id: 'ChIJtest',
+              enrichment_tier: 'enriched',
+              generative_summary: { overview: { text: 'Fresh summary' } },
+              last_enriched_at: new Date().toISOString(),
+            }),
+            {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            },
+          ),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected fetch to ${urlStr}`));
+    },
+  );
+
+  try {
+    const req = createMockRequest('https://test.com', {
+      body: { placeId: 'ChIJtest' },
+      authHeader: 'bearer valid-user-token',
+    });
+    const res = await getWineryDetailsHandler(req);
+    assertEquals(res.status, 200);
+    assertEquals(
+      typeof captured.authHeader === 'string' && captured.authHeader.toLowerCase() === 'bearer valid-user-token',
+      true,
+      `Expected Authorization header matching Bearer valid-user-token, got: ${String(captured.authHeader)}`,
+    );
+  } finally {
+    await Promise.allSettled(edgeRuntime.pendingTasks);
+    edgeRuntime.restore();
+    fetchStub.restore();
+    envStub.restore();
+  }
+});
+
+Deno.test('get-winery-details auth - returns 500 with CORS headers and zero downstream or background tasks when Supabase env vars are missing or blank', async () => {
+  const envCases: Array<{ label: string; vars: Record<string, string | undefined> }> = [
+    {
+      label: 'SUPABASE_URL omitted',
+      vars: {
+        GOOGLE_MAPS_API_KEY: 'test-key',
+        SUPABASE_ANON_KEY: 'test-anon-key',
+        SUPABASE_SERVICE_ROLE_KEY: 'test-role-key',
+      },
+    },
+    {
+      label: 'SUPABASE_URL blank',
+      vars: {
+        GOOGLE_MAPS_API_KEY: 'test-key',
+        SUPABASE_URL: '   ',
+        SUPABASE_ANON_KEY: 'test-anon-key',
+        SUPABASE_SERVICE_ROLE_KEY: 'test-role-key',
+      },
+    },
+    {
+      label: 'both keys omitted',
+      vars: {
+        GOOGLE_MAPS_API_KEY: 'test-key',
+        SUPABASE_URL: 'https://test.supabase.co',
+      },
+    },
+    {
+      label: 'both keys blank',
+      vars: {
+        GOOGLE_MAPS_API_KEY: 'test-key',
+        SUPABASE_URL: 'https://test.supabase.co',
+        SUPABASE_ANON_KEY: '',
+        SUPABASE_SERVICE_ROLE_KEY: '   ',
+      },
+    },
+  ];
+
+  for (const envCase of envCases) {
+    const edgeRuntime = installEdgeRuntimeStub();
+    const envStub = stubExactDenoEnv(envCase.vars);
+    const consoleErrorStub = stub(console, 'error', () => undefined);
+    const fetchStub = stub(
+      globalThis,
+      'fetch',
+      () => Promise.reject(new Error(`Unexpected fetch for ${envCase.label}`)),
+    );
+
+    try {
+      const req = createMockRequest('https://test.com', {
+        body: { placeId: 'ChIJtest' },
+        authHeader: 'Bearer valid-user-token',
+      });
+      const res = await getWineryDetailsHandler(req);
+      assertEquals(res.status, 500, `Expected 500 for ${envCase.label}`);
+      assertSecurityCorsHeaders(res);
+      const data: unknown = await res.json();
+      assertNoEnvLeak(data, ['test-anon-key', 'test-role-key', 'https://test.supabase.co'], envCase.label);
+      assertEquals(fetchStub.calls.length, 0, `Expected zero fetch calls for ${envCase.label}`);
+      assertEquals(edgeRuntime.pendingTasks.length, 0, `Expected zero background tasks for ${envCase.label}`);
+    } finally {
+      await Promise.allSettled(edgeRuntime.pendingTasks);
+      edgeRuntime.restore();
+      fetchStub.restore();
+      consoleErrorStub.restore();
+      envStub.restore();
+    }
+  }
+});
+
+Deno.test('get-winery-details auth - fails closed with 503 and zero downstream or background tasks on GoTrue 500, 429, or fetch error', async () => {
+  const failureCases: Array<{ label: string; handler: () => Promise<Response> }> = [
+    {
+      label: 'GoTrue 500',
+      handler: () => Promise.resolve(
+        new Response(JSON.stringify({ message: 'Internal error' }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    },
+    {
+      label: 'GoTrue 429',
+      handler: () => Promise.resolve(
+        new Response(JSON.stringify({ message: 'Rate limited' }), {
+          status: 429,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    },
+    {
+      label: 'fetch network error',
+      handler: () => Promise.reject(new TypeError('Failed to fetch')),
+    },
+  ];
+
+  for (const failureCase of failureCases) {
+    const edgeRuntime = installEdgeRuntimeStub();
+    const envStub = stubExactDenoEnv({
+      GOOGLE_MAPS_API_KEY: 'test-key',
+      SUPABASE_URL: 'https://test.supabase.co',
+      SUPABASE_ANON_KEY: 'test-anon-key',
+      SUPABASE_SERVICE_ROLE_KEY: 'test-role-key',
+    });
+    const consoleErrorStub = stub(console, 'error', () => undefined);
+    const calledUrls: string[] = [];
+    const fetchStub = stub(
+      globalThis,
+      'fetch',
+      (input: string | URL | Request) => {
+        const urlStr = input.toString();
+        calledUrls.push(urlStr);
+        if (urlStr.includes('/auth/v1/user')) {
+          return failureCase.handler();
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ id: 123, google_place_id: 'ChIJtest', enrichment_tier: 'enriched' }), {
+            status: 200,
+          }),
+        );
+      },
+    );
+
+    try {
+      const req = createMockRequest('https://test.com', {
+        body: { placeId: 'ChIJtest' },
+        authHeader: 'Bearer valid-user-token',
+      });
+      const res = await getWineryDetailsHandler(req);
+      assertEquals(res.status, 503, `Expected 503 for ${failureCase.label}`);
+      assertSecurityCorsHeaders(res);
+      const data: unknown = await res.json();
+      assertJsonErrorMatches(data, /unavailable/i, failureCase.label);
+      assertNoDownstreamCalls(calledUrls);
+      assertEquals(edgeRuntime.pendingTasks.length, 0, `Expected zero background tasks for ${failureCase.label}`);
+    } finally {
+      await Promise.allSettled(edgeRuntime.pendingTasks);
+      edgeRuntime.restore();
+      fetchStub.restore();
+      consoleErrorStub.restore();
+      envStub.restore();
+    }
+  }
+});
+
+Deno.test('get-winery-details auth - allows unauthenticated OPTIONS preflight with 200 and CORS headers', async () => {
+  const edgeRuntime = installEdgeRuntimeStub();
+  const envStub = stubExactDenoEnv({});
+  const fetchStub = stub(
+    globalThis,
+    'fetch',
+    () => Promise.reject(new Error('Unexpected fetch on OPTIONS preflight')),
+  );
+
+  try {
+    const req = createMockRequest('https://test.com', {
+      method: 'OPTIONS',
+      authHeader: null,
+    });
+    const res = await getWineryDetailsHandler(req);
+    assertEquals(res.status, 200);
+    assertSecurityCorsHeaders(res);
+    assertEquals(fetchStub.calls.length, 0);
+    assertEquals(edgeRuntime.pendingTasks.length, 0);
+  } finally {
+    await Promise.allSettled(edgeRuntime.pendingTasks);
+    edgeRuntime.restore();
+    fetchStub.restore();
+    envStub.restore();
   }
 });
 
