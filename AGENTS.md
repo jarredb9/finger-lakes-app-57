@@ -18,6 +18,7 @@
   - **Git mutations:** `git add`, `commit`, `stash`, `checkout -b`, `rebase` (read-only git stays sandboxed).
   - **Container runners:** `./scripts/containers/run-*-container.sh`, `npm run dev:container`, `build:container`.
   - **Local DB stack:** `npm run db:start|stop|reset|status|verify-migrations` (uses host `/run` Podman socket).
+  - **GitHub Projects v2:** `/usr/bin/gh project *` (the Antigravity plugin `gh` wrapper on `PATH` lacks `project` scope, and sandbox blocks host `~/.config/gh`).
 - **Dev Server:**
   - Host: `npm run dev` (http://localhost:3000) or `npm run dev:real` (local Supabase stack at http://127.0.0.1:54321).
   - Container (RHEL 8 / Native Turbopack): `npm run dev:container` or `npm run dev:container:real` (requires `BypassSandbox: true`).
@@ -72,7 +73,7 @@
 
 ### Issue tracker
 
-GitHub Issues via `gh` CLI (`jarredb9/finger-lakes-app-57`). See `docs/agents/issue-tracker.md`.
+GitHub Issues & Projects v2 (Master Board `#2`) via `gh` CLI (`jarredb9/finger-lakes-app-57`). See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

@@ -18,6 +18,35 @@ Infer the repo from `git remote -v`; `gh` does this automatically when run insid
 
 File issues only into the user's own repo. Never file into `mattpocock/skills` (the repo these skills come from) unless the user owns it. In a fork, `gh` can default to the upstream parent, so before the first `gh issue create` of a session, check the target with `gh repo view --json nameWithOwner` and confirm it with the user if it is not their repo.
 
+## GitHub Projects v2 (Master Board — Project #2)
+
+- **CLI Invocation:** Run `/usr/bin/gh project ...` with `BypassSandbox: true`. The Antigravity GitHub plugin `gh` wrapper earlier on `PATH` has fixed scopes (`repo, read:org, gist, workflow`) without `project`/`read:project`, and the sandbox blocks `~/.config/gh`. Keep standard `gh issue` / `gh pr` commands on the default plugin `gh`.
+- **Prioritization Rubric:** Assign `Priority Tier`, `Topology`, and `Workflow` strictly per [docs/issues/issue-prioritization-matrix.md](../issues/issue-prioritization-matrix.md) (single source of truth).
+- **Project #2 Static IDs** (`Winery Planner — Master Priority & Agent Execution Board`, owner `jarredb9`, project ID `PVT_kwHOA_0ZPs4BqU2u`):
+
+| Field | Field ID | Options (`name` -> `option-id`) |
+| :--- | :--- | :--- |
+| **Status** | `PVTSSF_lAHOA_0ZPs4BqU2uzhosemU` | `Todo` (`f75ad846`), `In Progress` (`47fc9ee4`), `Done` (`98236657`) |
+| **Priority Tier** | `PVTSSF_lAHOA_0ZPs4BqU2uzhosrl4` | `Tier 1: P0 (Sec/Integrity)` (`69a1bcc2`), `Tier 2: P1 (Core Flows)` (`0b2b4d66`), `Tier 3: UX Enablers` (`a9df7feb`), `Tier 4: Arch & Tech Debt` (`d7f034e2`), `Tier 5: Platform` (`52453ad9`), `Tier 6: Social & Backlog` (`c6ee7ced`), `Tier 7: DevTools` (`2fe30a07`) |
+| **Topology** | `PVTSSF_lAHOA_0ZPs4BqU2uzhosr28` | `Topology A: Targeted Fix` (`971c82af`), `Topology B: Plan -> Fresh Exec` (`84f68c7d`), `Topology C: Conductor Track` (`f78623b1`), `Topology D: Autonomous Overnight` (`0f6da30b`) |
+| **Workflow** | `PVTSSF_lAHOA_0ZPs4BqU2uzhossQ8` | `Conductor Track` (`1b4215a1`), `Standard /plan` (`a51c0b33`), `grill-with-docs` (`196888cd`), `agent:resolve` (`1c8c9690`), `Targeted TDD Fix` (`2d59c791`) |
+
+- **Add & Prioritize Workflow:**
+  ```bash
+  # 1. Add issue to Project #2 (idempotent; returns item id `PVTI_...`)
+  /usr/bin/gh project item-add 2 --owner jarredb9 \
+    --url https://github.com/jarredb9/finger-lakes-app-57/issues/<number> --format json
+
+  # 2. Set Status, Priority Tier, Topology, and Workflow
+  /usr/bin/gh project item-edit --project-id PVT_kwHOA_0ZPs4BqU2u --id <PVTI_...> \
+    --field-id <FIELD_ID> --single-select-option-id <OPTION_ID>
+
+  # 3. Verify applied fields
+  /usr/bin/gh project item-list 2 --owner jarredb9 --limit 200 --format json \
+    --jq '.items[] | select(.content.number == <number>) | {number: .content.number, status, priorityTier: ."priority Tier", topology, workflow, milestone: .milestone.title}'
+  ```
+- **Refresh Cache If Schema Changes:** If an option ID is rejected after editing board columns/options in GitHub UI, re-fetch current IDs via `/usr/bin/gh project field-list 2 --owner jarredb9 --format json`.
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_
