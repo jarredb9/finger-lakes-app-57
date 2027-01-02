@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 from typing import Final, Optional, Sequence, Union
+from urllib.parse import unquote, urlparse
 
 from conductor_tools.git_scope import (
     audit_git_commit_and_notes,
@@ -150,11 +151,37 @@ _REVIEW_FIXES_RE = re.compile(r"^review\s+fixes\b", re.IGNORECASE)
 _BACKTICK_DOTTED_MOD_RE = re.compile(
     r"`([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)+)`"
 )
+_EXEMPT_TS_CODES: Final[frozenset[str]] = frozenset({"2305", "2307", "2614", "2724"})
+_EXCERPT_MAX_LINES: Final[int] = 40
+_EXCERPT_MAX_CHARS: Final[int] = 2000
+
+_ANY_TS_DIAGNOSTIC_RE = re.compile(
+    r"\bTS(\d{4})(?:\s*\[ERROR\])?:\s*([^\r\n]*)",
+    re.IGNORECASE,
+)
+_TS_MISSING_EXPORT_RE = re.compile(
+    r"""^Module\s+['"]+(?P<mod>[^'"]+)['"]+\s+has\s+no\s+exported\s+member\b""",
+    re.IGNORECASE,
+)
+_TS2724_MISSING_EXPORT_RE = re.compile(
+    r"""^(?:Module\s+)?['"]+(?P<mod>[^'"]+)['"]+\s+has\s+no\s+exported\s+member(?:\s+named)?\b""",
+    re.IGNORECASE,
+)
+_TS2307_MISSING_MODULE_RE = re.compile(
+    r"""^Cannot\s+find\s+module\s+['"]+(?P<mod>[^'"]+)['"]+""",
+    re.IGNORECASE,
+)
+_ANY_SYNTAX_ERROR_RE = re.compile(r"\bSyntaxError\b[^\r\n]*", re.IGNORECASE)
+_ESM_MISSING_EXPORT_RE = re.compile(
+    r"""^SyntaxError:\s+The\s+requested\s+module\s+['"]+(?P<mod>[^'"]+)['"]+\s+does\s+not\s+provide\s+an\s+export\s+named\s+['"][^'"]+['"]""",
+    re.IGNORECASE,
+)
+_JEST_SUITE_CRASH_RE = re.compile(r"\bTest suite failed to run\b", re.IGNORECASE)
+
 _HARD_SYNTAX_OR_NON_TS2307_RES: Final[tuple[re.Pattern[str], ...]] = (
-    re.compile(r"\bSyntaxError\b", re.IGNORECASE),
     re.compile(r"\bIndentationError\b", re.IGNORECASE),
     re.compile(r"\bReferenceError\b", re.IGNORECASE),
-    re.compile(r"\bTS(?!2307\b)\d{4}:", re.IGNORECASE),
+    re.compile(r"\bTS(?!(?:2305|2307|2614|2724)\b)\d{4}(?:\s*\[ERROR\])?:", re.IGNORECASE),
 )
 _NON_LOADER_UNITTEST_ERROR_RE = re.compile(
     r"^ERROR:\s+\S+\s+\((?!unittest\.loader\._FailedTest\b)[^)]+\)",
@@ -165,7 +192,19 @@ _MISSING_MODULE_RES: Final[tuple[re.Pattern[str], ...]] = (
     re.compile(
         r"ImportError:\s+cannot import name\s+['\"][^'\"]+['\"]\s+from\s+['\"]([^'\"]+)['\"]"
     ),
-    re.compile(r"(?:TS2307:\s*)?Cannot find module\s+['\"]([^'\"]+)['\"]"),
+    re.compile(r"""(?:TS2307(?:\s*\[ERROR\])?:\s*)?Cannot find module\s+['"]+([^'"]+)['"]+"""),
+    re.compile(
+        r"""TS(?:2305|2614)(?:\s*\[ERROR\])?:\s*Module\s+['"]+([^'"]+)['"]+\s+has\s+no\s+exported\s+member\b""",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"""TS2724(?:\s*\[ERROR\])?:\s*(?:Module\s+)?['"]+([^'"]+)['"]+\s+has\s+no\s+exported\s+member(?:\s+named)?\b""",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"""SyntaxError:\s+The\s+requested\s+module\s+['"]+([^'"]+)['"]+\s+does\s+not\s+provide\s+an\s+export\s+named\s+['"][^'"]+['"]""",
+        re.IGNORECASE,
+    ),
 )
 _SYNTAX_ERROR_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
     re.compile(r"\bSyntaxError\b", re.IGNORECASE),
@@ -175,7 +214,7 @@ _SYNTAX_ERROR_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
     re.compile(r"\bImportError\b", re.IGNORECASE),
     re.compile(r"\bModuleNotFoundError\b", re.IGNORECASE),
     re.compile(r"^ERROR:\s+\S+\s+\(", re.MULTILINE),
-    re.compile(r"\bTS\d{4}:", re.IGNORECASE),
+    re.compile(r"\bTS\d{4}(?:\s*\[ERROR\])?:", re.IGNORECASE),
 )
 _ASSERTION_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
     re.compile(r"expect\(", re.IGNORECASE),
@@ -185,7 +224,22 @@ _ASSERTION_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
     re.compile(r"^FAIL:\s+", re.MULTILINE),
     re.compile(r"FAILED \(failures=", re.IGNORECASE),
     re.compile(r"\bFAILED\s*\|\s*\d+\s+passed\s*\|\s*[1-9]\d*\s+failed\b", re.IGNORECASE),
-    re.compile(r"\.\.\.\s+FAILED\s+\(\d+m?s\)", re.IGNORECASE),
+    re.compile(
+        r"\.\.\.\s+FAILED\s+\(<?(?:\d+m\s*)?\d+(?:\.\d+)?(?:[\u00b5\u03bcu]s|ms|s|m)\)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^\s*\u25cf\s+(?!Test suite failed to run\b)\S",
+        re.MULTILINE | re.IGNORECASE,
+    ),
+    re.compile(
+        r"^Tests:\s+(?:.*\b)?[1-9]\d*\s+failed\b",
+        re.MULTILINE | re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bTypeError:\s+[^\r\n]+\bis not a function\b",
+        re.IGNORECASE,
+    ),
     re.compile(r"\bassert\s+", re.IGNORECASE),
 )
 _CHECKBOX_X_RE = re.compile(r"^(\s*-\s*)\[[xX]\]")
@@ -306,9 +360,55 @@ def is_red_production_violation(
     return bool(rules.code_extensions and clean.endswith(rules.code_extensions))
 
 
-def _normalize_module_token(raw: str, code_extensions: Sequence[str]) -> tuple[str, str]:
+def _strip_module_uri_and_work_dir(
+    raw: str,
+    *,
+    work_dir: Optional[Path] = None,
+) -> str:
+    """Strip quote wrappers, `file://` URIs (percent-decoded), and `work_dir` root prefixes."""
+    cleaned = raw.strip().strip("`'\"").strip()
+    if cleaned.lower().startswith("file://"):
+        parsed = urlparse(cleaned)
+        path_part = unquote(parsed.path)
+        if parsed.netloc and parsed.netloc.lower() != "localhost":
+            path_part = f"/{parsed.netloc}{path_part}"
+        if re.match(r"^/[A-Za-z]:/", path_part):
+            path_part = path_part[1:]
+        cleaned = path_part.strip()
+
+    cleaned = cleaned.replace("\\", "/")
+
+    if work_dir is not None:
+        candidate_roots: list[str] = []
+        raw_root = str(work_dir).replace("\\", "/").rstrip("/")
+        if raw_root:
+            candidate_roots.append(raw_root)
+        try:
+            resolved_root = str(work_dir.resolve()).replace("\\", "/").rstrip("/")
+            if resolved_root and resolved_root not in candidate_roots:
+                candidate_roots.append(resolved_root)
+        except OSError:
+            pass
+
+        for root_str in candidate_roots:
+            if cleaned == root_str:
+                cleaned = ""
+                break
+            if cleaned.startswith(f"{root_str}/"):
+                cleaned = cleaned[len(root_str) + 1 :]
+                break
+
+    return cleaned
+
+
+def _normalize_module_token(
+    raw: str,
+    code_extensions: Sequence[str],
+    *,
+    work_dir: Optional[Path] = None,
+) -> tuple[str, str]:
     """Normalize a module specifier or file path into `(dotted_name, leaf_stem)`."""
-    cleaned = raw.strip().strip("`'\"").replace("\\", "/")
+    cleaned = _strip_module_uri_and_work_dir(raw, work_dir=work_dir)
     changed = True
     while changed:
         changed = False
@@ -432,20 +532,30 @@ def _is_expected_red_target_module(
     path_rules: PathRules,
 ) -> bool:
     """Return True if `missing_mod` matches an expected Red target or non-test package root."""
-    if not missing_mod or _is_test_module_spec(missing_mod, path_rules):
+    rel_mod = _strip_module_uri_and_work_dir(missing_mod, work_dir=work_dir)
+    if not rel_mod or _is_test_module_spec(rel_mod, path_rules):
         return False
 
-    mod_dotted, mod_stem = _normalize_module_token(missing_mod, path_rules.code_extensions)
+    mod_dotted, mod_stem = _normalize_module_token(
+        rel_mod, path_rules.code_extensions, work_dir=work_dir
+    )
     if not mod_dotted:
         return False
 
-    non_test_targets = [
-        t
-        for t in expected_targets
-        if t and not is_test_file(t, path_rules) and not _is_test_module_spec(t, path_rules)
-    ]
+    non_test_targets: list[str] = []
+    for raw_target in expected_targets:
+        rel_target = _strip_module_uri_and_work_dir(raw_target, work_dir=work_dir)
+        if (
+            rel_target
+            and not is_test_file(rel_target, path_rules)
+            and not _is_test_module_spec(rel_target, path_rules)
+        ):
+            non_test_targets.append(rel_target)
+
     for target in non_test_targets:
-        t_dotted, _ = _normalize_module_token(target, path_rules.code_extensions)
+        t_dotted, _ = _normalize_module_token(
+            target, path_rules.code_extensions, work_dir=work_dir
+        )
         if t_dotted and (
             mod_dotted == t_dotted
             or mod_dotted.endswith(f".{t_dotted}")
@@ -496,6 +606,35 @@ def parse_test_failure_markers(
             if pat.search(output):
                 return (False, f"Syntax or non-TS2307 type error detected ({pat.pattern})")
 
+        for match in _ANY_TS_DIAGNOSTIC_RE.finditer(output):
+            code = match.group(1)
+            body = match.group(2).strip()
+            if code not in _EXEMPT_TS_CODES:
+                return (False, f"Non-exempt TypeScript diagnostic detected (TS{code})")
+            if code in ("2305", "2614"):
+                body_match = _TS_MISSING_EXPORT_RE.match(body)
+            elif code == "2724":
+                body_match = _TS2724_MISSING_EXPORT_RE.match(body)
+            else:
+                body_match = _TS2307_MISSING_MODULE_RE.match(body)
+            if body_match is None:
+                return (False, f"Unparseable TS{code} diagnostic detected")
+            mod = body_match.group("mod")
+            if not _is_expected_red_target_module(
+                mod, expected_targets, work_dir=work_dir, path_rules=rules
+            ):
+                return (False, f"Non-target TS{code} diagnostic detected: {mod}")
+
+        for match in _ANY_SYNTAX_ERROR_RE.finditer(output):
+            esm_match = _ESM_MISSING_EXPORT_RE.match(match.group(0))
+            if esm_match is None:
+                return (False, "Non-ESM SyntaxError detected")
+            mod = esm_match.group("mod")
+            if not _is_expected_red_target_module(
+                mod, expected_targets, work_dir=work_dir, path_rules=rules
+            ):
+                return (False, f"Non-target ESM missing-export SyntaxError detected: {mod}")
+
         if not _NON_LOADER_UNITTEST_ERROR_RE.search(output):
             missing_mods = list(
                 dict.fromkeys(mod for pat in _MISSING_MODULE_RES for mod in pat.findall(output))
@@ -514,6 +653,9 @@ def parse_test_failure_markers(
     for pat in _SYNTAX_ERROR_PATTERNS:
         if pat.search(output):
             return (False, f"Syntax/import/load error detected ({pat.pattern})")
+
+    if _JEST_SUITE_CRASH_RE.search(output):
+        return (False, "Jest test suite crashed before executing tests")
 
     for pat in _ASSERTION_PATTERNS:
         if pat.search(output):
@@ -564,6 +706,28 @@ def _run_verification_segment(seg: ParsedCommand) -> subprocess.CompletedProcess
         ) from exc
 
 
+def _format_bounded_output_excerpt(
+    stdout: Optional[str],
+    stderr: Optional[str],
+    *,
+    max_lines: int = _EXCERPT_MAX_LINES,
+    max_chars: int = _EXCERPT_MAX_CHARS,
+) -> str:
+    """Return a tail-bounded combined `stdout`+`stderr` excerpt preserving both streams."""
+    if max_lines <= 0 or max_chars <= 0:
+        return ""
+    parts = [stream.rstrip("\r\n") for stream in (stdout, stderr) if stream and stream.strip()]
+    if not parts:
+        return ""
+    lines = "\n".join(parts).splitlines()
+    if len(lines) > max_lines:
+        lines = lines[-max_lines:]
+    excerpt = "\n".join(lines)
+    if len(excerpt) > max_chars:
+        excerpt = excerpt[-max_chars:]
+    return excerpt
+
+
 def _run_checked_command(
     cmd: Union[str, Sequence[str]],
     work_dir: Path,
@@ -579,7 +743,7 @@ def _run_checked_command(
         for seg in group:
             res = _run_verification_segment(seg)
             if res.returncode != 0:
-                detail = (res.stderr or res.stdout or "").strip()
+                detail = _format_bounded_output_excerpt(res.stdout, res.stderr)
                 suffix = f"\n{detail}" if detail else ""
                 raise SupervisorInvariantError(
                     f"{label} failed (exit {res.returncode}): {' '.join(seg.argv)}{suffix}"
@@ -603,11 +767,13 @@ def verify_red_task(
     if not groups:
         raise SupervisorInvariantError("Red task has no verification commands to execute")
 
-    failing_count = 0
+    violations: list[str] = []
+    nonzero_count = 0
     for group in groups:
         for seg in group:
             res = _run_verification_segment(seg)
             if res.returncode != 0:
+                nonzero_count += 1
                 valid, reason = parse_test_failure_markers(
                     f"{res.stdout or ''}\n{res.stderr or ''}",
                     expected_targets=expected_targets,
@@ -615,30 +781,44 @@ def verify_red_task(
                     profile=prof,
                 )
                 if not valid:
-                    raise SupervisorInvariantError(
-                        f"Red task failed without valid assertion/target failure markers: {reason}"
+                    cmd_str = " ".join(seg.argv)
+                    excerpt = _format_bounded_output_excerpt(res.stdout, res.stderr)
+                    suffix = f"\n{excerpt}" if excerpt else ""
+                    violations.append(
+                        f"Red task failed without valid assertion/target failure markers: {reason}\n"
+                        f"Command: {cmd_str}{suffix}"
                     )
-                failing_count += 1
                 break
 
-    if not failing_count:
-        raise SupervisorInvariantError(
-            f"Red task test unexpectedly passed (exit code 0): {test_cmd}"
-        )
+    if nonzero_count == 0:
+        violations.append(f"Red task test unexpectedly passed (exit code 0): {test_cmd}")
 
-    for raw_path in get_diff_name_only(base_sha, head_sha, cwd=work_dir):
-        norm = normalize_repo_path(raw_path)
+    diff_paths = list(
+        dict.fromkeys(
+            normalize_repo_path(raw_path)
+            for raw_path in get_diff_name_only(base_sha, head_sha, cwd=work_dir)
+        )
+    )
+    for norm in diff_paths:
         if is_red_production_violation(norm, profile=prof):
-            raise SupervisorInvariantError(f"Red task modified production code: {norm}")
-        if norm.endswith(".py"):
+            violations.append(f"Red task modified production code: {norm}")
+        elif norm.endswith(".py"):
             py_path = work_dir / norm
             if py_path.is_file():
                 try:
                     ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
                 except (SyntaxError, UnicodeDecodeError, OSError) as exc:
-                    raise SupervisorInvariantError(
+                    violations.append(
                         f"Red task modified Python test with syntax error ({norm}): {exc}"
-                    ) from exc
+                    )
+
+    if len(violations) == 1:
+        raise SupervisorInvariantError(violations[0])
+    if len(violations) > 1:
+        bullet_list = "\n".join(f"- {v}" for v in violations)
+        raise SupervisorInvariantError(
+            f"Red task verification failed with {len(violations)} violations:\n{bullet_list}"
+        )
 
     return True
 
