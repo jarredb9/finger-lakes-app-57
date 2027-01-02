@@ -43,6 +43,7 @@
 | **social-notification-auth_20261113** | Require caller authorization and stop friend-graph disclosure in send-social-notification (Issue #150) | [x] Archived | [Plan](./archive/social-notification-auth_20261113/plan.md) |
 | **conductor-tools-package_20261117** | Decompose generate-prompt.py and conductor-auto.py into portable conductor-tools package with RepoProfile seam (Issue #110) | [x] Archived | [Plan](./archive/conductor-tools-package_20261117/plan.md) |
 | **winery-hours-deadlock-persistence_20261227** | Winery Operational Hours Deadlock, Client Masks, Persistence & Non-Blocking Enrichment (Issue #75) | [x] Archived | [Plan](./archive/winery-hours-deadlock-persistence_20261227/plan.md) |
+| **conductor-tools-verification-hardening_20270101** | Harden conductor-tools Red Verification, Prompt Contract, Revert Baseline Recovery & Edge Suite Routing | [ ] New | [Index](./tracks/conductor-tools-verification-hardening_20270101/index.md) |
 
 
 

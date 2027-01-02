@@ -1,0 +1,8 @@
+{
+  "track_id": "conductor-tools-verification-hardening_20270101",
+  "type": "bug",
+  "status": "new",
+  "created_at": "2027-01-01T19:22:00Z",
+  "updated_at": "2027-01-01T19:22:00Z",
+  "description": "Harden conductor-tools Red verification markers, unconditional conductor(plan): prompt contract, smart revert baseline recovery, aggregated repair diagnostics, and targeted Edge Function suite routing"
+}
