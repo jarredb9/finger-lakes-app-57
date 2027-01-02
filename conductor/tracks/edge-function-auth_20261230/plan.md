@@ -6,7 +6,7 @@
 
 ## Phase 1: Edge Function Shared Auth Gate & Config Parity (Strict TDD)
 
-- [x] Task: Write failing Deno unit and security regression tests for `requireAuthenticatedUser`, `search-wineries`, and `get-winery-details` (TDD Red phase) [commit: 5197ca29]
+- [ ] Task: Write failing Deno unit and security regression tests for `requireAuthenticatedUser`, `search-wineries`, and `get-winery-details` (TDD Red phase)
     - [x] Extend `supabase/functions/_shared/auth.test.ts` (preserving existing `constantTimeEqual` and `verifyBearerSecret` tests) with unit tests for `requireAuthenticatedUser(req, corsHeaders)` covering:
         - Valid `Bearer <token>`, case-insensitive `bearer <token>`, and surrounding whitespace (`"  bearer  valid-token  "`).
         - HTTP `401` + `corsHeaders` for missing header, `Bearer`, `Bearer   `, `Basic ...`, embedded whitespace (`Bearer tok1 tok2`), embedded newline (`Bearer tok1\ntok2`), invalid/expired token response from `/auth/v1/user`, and `200` response missing `user.id`.
