@@ -1069,6 +1069,130 @@ class TestParseTestFailureMarkers(unittest.TestCase):
                 ok, _ = supervisor.parse_test_failure_markers(output)
                 self.assertFalse(ok)
 
+    def test_ansi_colored_deno_and_tsc_pretty_diagnostics(self) -> None:
+        repo_root = Path("/workspace/repo")
+        targets = ["pkg/shared/auth.ts"]
+        accepted_cases: list[tuple[str, str, list[str] | None]] = [
+            (
+                "deno_ansi_ts2305",
+                '\x1b[0m\x1b[32mCheck\x1b[0m auth.test.ts\n'
+                '\x1b[0m\x1b[1mTS2305 \x1b[0m[ERROR]: Module \'"file:///workspace/repo/pkg/shared/auth.ts"\' has no exported member \'requireAuth\'.\n',
+                targets,
+            ),
+            (
+                "deno_ansi_ts2724",
+                '\x1b[0m\x1b[1mTS2724 \x1b[0m[ERROR]: \'"file:///workspace/repo/pkg/shared/auth.ts"\' has no exported member named \'verifyAut\'. Did you mean \'verifyAuth\'?\n',
+                targets,
+            ),
+            (
+                "deno_ansi_failed_duration",
+                "test_auth ... \x1b[0m\x1b[31mFAILED\x1b[0m \x1b[0m\x1b[38;5;245m(647\u00b5s)\x1b[0m\n",
+                None,
+            ),
+            (
+                "deno_ansi_failed_summary",
+                "\x1b[0m\x1b[31mFAILED\x1b[0m | 0 passed | 1 failed \x1b[0m\x1b[38;5;245m(7ms)\x1b[0m\n",
+                None,
+            ),
+            (
+                "tsc_pretty_ansi_ts2305",
+                "\x1b[96mtests/auth.test.ts\x1b[0m:\x1b[93m1\x1b[0m:\x1b[93m10\x1b[0m - "
+                "\x1b[91merror\x1b[0m\x1b[90m TS2305: \x1b[0m"
+                'Module \'"../pkg/shared/auth"\' has no exported member \'requireAuth\'.\n',
+                targets,
+            ),
+        ]
+        for label, output, expected in accepted_cases:
+            with self.subTest(case=label):
+                ok, _ = supervisor.parse_test_failure_markers(
+                    output,
+                    expected_targets=expected,
+                    work_dir=repo_root,
+                )
+                self.assertTrue(ok)
+
+        rejected_cases: list[tuple[str, str, list[str] | None]] = [
+            (
+                "deno_ansi_ts2345_with_echoed_expect",
+                "\x1b[0m\x1b[1mTS2345 \x1b[0m[ERROR]: Argument of type 'string' is not assignable to parameter of type 'number'.\n"
+                'Deno.test("x", () => { expect(verifyAuth("bad")).toBe(1); });\n',
+                targets,
+            ),
+            (
+                "deno_ansi_ts2305_plus_ts2345",
+                '\x1b[0m\x1b[1mTS2305 \x1b[0m[ERROR]: Module \'"file:///workspace/repo/pkg/shared/auth.ts"\' has no exported member \'requireAuth\'.\n'
+                "\x1b[0m\x1b[1mTS2345 \x1b[0m[ERROR]: Argument of type 'string' is not assignable to parameter of type 'number'.\n",
+                targets,
+            ),
+        ]
+        for label, output, expected in rejected_cases:
+            with self.subTest(case=label):
+                ok, _ = supervisor.parse_test_failure_markers(
+                    output,
+                    expected_targets=expected,
+                    work_dir=repo_root,
+                )
+                self.assertFalse(ok)
+
+    def test_colocated_index_and_init_relative_imports(self) -> None:
+        repo_root = Path("/workspace/repo")
+        accepted_cases: list[tuple[str, str, list[str]]] = [
+            (
+                "esm_colocated_index_ts",
+                "SyntaxError: The requested module './index.ts' does not provide an export named 'handler'\n",
+                ["pkg/enrich/index.ts"],
+            ),
+            (
+                "tsc_colocated_index",
+                'pkg/enrich/index.test.ts(1,10): error TS2305: Module \'"./index"\' has no exported member \'handler\'.\n',
+                ["pkg/enrich/index.ts"],
+            ),
+            (
+                "colocated_init_py_target_helper",
+                "SyntaxError: The requested module './__init__.py' does not provide an export named 'init'\n",
+                ["pkg/enrich/__init__.py"],
+            ),
+        ]
+        for label, output, targets in accepted_cases:
+            with self.subTest(case=label):
+                ok, _ = supervisor.parse_test_failure_markers(
+                    output,
+                    expected_targets=targets,
+                    work_dir=repo_root,
+                )
+                self.assertTrue(ok)
+
+        rejected_cases: list[tuple[str, str, list[str]]] = [
+            (
+                "colocated_index_against_non_index_target",
+                "SyntaxError: The requested module './index.ts' does not provide an export named 'handler'\n",
+                ["pkg/enrich/auth.ts"],
+            ),
+            (
+                "repo_root_file_uri_index_against_nested_index_target",
+                'TS2305 [ERROR]: Module \'"file:///workspace/repo/index.ts"\' has no exported member \'handler\'.\n',
+                ["pkg/enrich/index.ts"],
+            ),
+            (
+                "bare_package_index_against_nested_index_target",
+                'pkg/enrich/index.test.ts(1,10): error TS2305: Module \'"index"\' has no exported member \'handler\'.\n',
+                ["pkg/enrich/index.ts"],
+            ),
+            (
+                "sibling_dir_index_against_nested_index_target",
+                "SyntaxError: The requested module '../other/index.ts' does not provide an export named 'handler'\n",
+                ["pkg/enrich/index.ts"],
+            ),
+        ]
+        for label, output, targets in rejected_cases:
+            with self.subTest(case=label):
+                ok, _ = supervisor.parse_test_failure_markers(
+                    output,
+                    expected_targets=targets,
+                    work_dir=repo_root,
+                )
+                self.assertFalse(ok)
+
 
 # ---------------------------------------------------------------------------
 # 4.4 Red Target Extraction & Production Violation Detection

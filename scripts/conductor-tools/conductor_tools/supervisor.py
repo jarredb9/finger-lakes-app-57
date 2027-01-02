@@ -154,6 +154,7 @@ _BACKTICK_DOTTED_MOD_RE = re.compile(
 _EXEMPT_TS_CODES: Final[frozenset[str]] = frozenset({"2305", "2307", "2614", "2724"})
 _EXCERPT_MAX_LINES: Final[int] = 40
 _EXCERPT_MAX_CHARS: Final[int] = 2000
+_ANSI_CSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
 _ANY_TS_DIAGNOSTIC_RE = re.compile(
     r"\bTS(\d{4})(?:\s*\[ERROR\])?:\s*([^\r\n]*)",
@@ -553,6 +554,7 @@ def _is_expected_red_target_module(
             non_test_targets.append(rel_target)
 
     for target in non_test_targets:
+        target_leaf_stem = Path(target.replace("\\", "/")).stem
         t_dotted, _ = _normalize_module_token(
             target, path_rules.code_extensions, work_dir=work_dir
         )
@@ -561,6 +563,11 @@ def _is_expected_red_target_module(
             or mod_dotted.endswith(f".{t_dotted}")
             or t_dotted.endswith(f".{mod_dotted}")
             or ("." not in t_dotted and mod_stem == t_dotted)
+            or (
+                rel_mod.startswith("./")
+                and mod_dotted in ("index", "__init__")
+                and target_leaf_stem == mod_dotted
+            )
         ):
             return True
 
@@ -600,6 +607,7 @@ def parse_test_failure_markers(
     """Validate that Red-phase test output contains genuine assertion or target-scoped import failures."""
     _ = runner_hint
     rules = profile.paths if profile is not None else PathRules()
+    output = _ANSI_CSI_RE.sub("", output)
 
     if expected_targets is not None:
         for pat in _HARD_SYNTAX_OR_NON_TS2307_RES:
