@@ -3,7 +3,7 @@
 **Specification Reference:** [spec.md](./spec.md)  
 **Branch:** `fix/conductor-tools-verification-hardening`  
 
-## Phase 1: Red-Phase Marker Parser, Target Normalization, Shared Bounded Excerpts & Red Diff Aggregation (Strict TDD)
+## Phase 1: Red-Phase Marker Parser, Target Normalization, Shared Bounded Excerpts & Red Diff Aggregation (Strict TDD) [checkpoint: 79e98ea8]
 
 - [x] Task: Write failing unit tests for TS/Deno/ESM/Jest Red-phase markers, `file://` target normalization, shared bounded `stdout`+`stderr` excerpts, and Red diff aggregation (TDD Red phase) [commit: b3c8a49]
     - [x] Add tests in `scripts/conductor-tools/tests/test_supervisor.py` verifying `parse_test_failure_markers()` accepts target-scoped `TS2305` (both `tsc` `TS2305:` and Deno `TS2305 [ERROR]: Module '"file:///.../pkg/auth.ts"' has no exported member 'requireAuth'`), `TS2614`, and `TS2724` (omitting leading `Module`: `'"..."' has no exported member named '...'`) when the referenced module matches an expected Red target.
@@ -18,7 +18,7 @@
     - [x] Update `_normalize_module_token()` and `_is_expected_red_target_module()` in `scripts/conductor-tools/conductor_tools/supervisor.py` to strip `file://` URIs (with `urllib.parse.unquote`), nested quotes, and `work_dir` repo-root prefixes.
     - [x] Add a shared bounded combined `stdout`+`stderr` tail-excerpt helper (40 lines / 2,000 chars) in `scripts/conductor-tools/conductor_tools/supervisor.py`, wire it into both `_run_checked_command()` and `verify_red_task()`, and update `verify_red_task()` to collect test/marker failures alongside all production-diff and `.py` AST violations into one `SupervisorInvariantError`.
     - [x] Execute `npm run test:conductor-tools` and confirm all unit tests pass (Green).
-- [ ] Task: Conductor - User Manual Verification 'Phase 1: Red-Phase Marker Parser, Target Normalization, Shared Bounded Excerpts & Red Diff Aggregation' (Protocol in workflow.md)
+- [x] Task: Conductor - User Manual Verification 'Phase 1: Red-Phase Marker Parser, Target Normalization, Shared Bounded Excerpts & Red Diff Aggregation' (Protocol in workflow.md) [commit: 79e98ea8]
 
 ## Phase 2: Unconditional Prompt Contract & Aggregated Post-Turn Audit (Strict TDD)
 
