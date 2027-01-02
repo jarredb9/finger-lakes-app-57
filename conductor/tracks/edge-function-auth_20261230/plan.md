@@ -6,16 +6,16 @@
 
 ## Phase 1: Edge Function Shared Auth Gate & Config Parity (Strict TDD)
 
-- [ ] Task: Write failing Deno unit and security regression tests for `requireAuthenticatedUser`, `search-wineries`, and `get-winery-details` (TDD Red phase)
-    - [ ] Extend `supabase/functions/_shared/auth.test.ts` (preserving existing `constantTimeEqual` and `verifyBearerSecret` tests) with unit tests for `requireAuthenticatedUser(req, corsHeaders)` covering:
+- [x] Task: Write failing Deno unit and security regression tests for `requireAuthenticatedUser`, `search-wineries`, and `get-winery-details` (TDD Red phase) [commit: 5197ca29]
+    - [x] Extend `supabase/functions/_shared/auth.test.ts` (preserving existing `constantTimeEqual` and `verifyBearerSecret` tests) with unit tests for `requireAuthenticatedUser(req, corsHeaders)` covering:
         - Valid `Bearer <token>`, case-insensitive `bearer <token>`, and surrounding whitespace (`"  bearer  valid-token  "`).
         - HTTP `401` + `corsHeaders` for missing header, `Bearer`, `Bearer   `, `Basic ...`, embedded whitespace (`Bearer tok1 tok2`), embedded newline (`Bearer tok1\ntok2`), invalid/expired token response from `/auth/v1/user`, and `200` response missing `user.id`.
         - HTTP `500` + `corsHeaders` (without leaking env var names) when `SUPABASE_URL` is missing/blank or both `SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY` are missing/blank.
         - Clean fallback to `SUPABASE_SERVICE_ROLE_KEY` when `SUPABASE_ANON_KEY` is empty (`""`) or whitespace (`"   "`).
         - HTTP `503` + `corsHeaders` when `/auth/v1/user` responds with `500` or `429`, or when `fetch` throws a network error.
-    - [ ] Expand `supabase/functions/tests/security-privacy.test.ts` for both `search-wineries` and `get-winery-details` to assert zero calls to `places.googleapis.com`, `generativelanguage.googleapis.com`, `/rest/v1/wineries`, and `/rpc/bulk_upsert_wineries`—and zero `EdgeRuntime.waitUntil` background tasks scheduled on `get-winery-details`—across every `401`, `500`, and `503` rejection path.
-    - [ ] Add security regression assertions in `supabase/functions/tests/security-privacy.test.ts` verifying `corsHeaders` (`Access-Control-Allow-Origin`, `Access-Control-Allow-Headers` including `x-skip-sw-interception`) on `401`, `500`, and `503` responses, blank `Bearer   `, embedded-whitespace `Bearer tok1 tok2`, `Basic ...`, lowercase `bearer <valid-token>` acceptance, missing Supabase env vars (`500`), thrown/5xx `/auth/v1/user` fail-closed `503`, and unauthenticated `OPTIONS` preflight returning `200`.
-    - [ ] Execute `npm run test:functions` and confirm expected test failures (Red).
+    - [x] Expand `supabase/functions/tests/security-privacy.test.ts` for both `search-wineries` and `get-winery-details` to assert zero calls to `places.googleapis.com`, `generativelanguage.googleapis.com`, `/rest/v1/wineries`, and `/rpc/bulk_upsert_wineries`—and zero `EdgeRuntime.waitUntil` background tasks scheduled on `get-winery-details`—across every `401`, `500`, and `503` rejection path.
+    - [x] Add security regression assertions in `supabase/functions/tests/security-privacy.test.ts` verifying `corsHeaders` (`Access-Control-Allow-Origin`, `Access-Control-Allow-Headers` including `x-skip-sw-interception`) on `401`, `500`, and `503` responses, blank `Bearer   `, embedded-whitespace `Bearer tok1 tok2`, `Basic ...`, lowercase `bearer <valid-token>` acceptance, missing Supabase env vars (`500`), thrown/5xx `/auth/v1/user` fail-closed `503`, and unauthenticated `OPTIONS` preflight returning `200`.
+    - [x] Execute `npm run test:functions` and confirm expected test failures (Red).
 - [ ] Task: Implement `requireAuthenticatedUser` in `_shared/auth.ts` and refactor `search-wineries` and `get-winery-details` handlers (TDD Green phase)
     - [ ] Import `createClient` and `type User` from `'@supabase/supabase-js'` in `supabase/functions/_shared/auth.ts`, and add exported `requireAuthenticatedUser(req, corsHeaders)` enforcing:
         - Strict RFC 6750 Bearer parsing (`/^\s*Bearer\s+(\S+)\s*$/i`) rejecting blank and embedded-whitespace/newline tokens with HTTP `401` + `corsHeaders`.
