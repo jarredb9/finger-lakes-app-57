@@ -1155,6 +1155,344 @@ class TestCommitAndCheckpointAuditing(unittest.TestCase):
             with self.assertRaises(ProcessExecutionError):
                 audit_git_commit_and_notes(complete_task, "1122334", Path("plan.md"))
 
+    def test_audit_git_commit_and_notes_aggregates_multiple_violations(self) -> None:
+        complete_task = TaskInfo(
+            task_num=1,
+            description="Test task",
+            status="complete",
+            status_char="x",
+            is_checkpoint=False,
+            commit_sha="1122334",
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            plan_path = tmp / "plan.md"
+
+            with self.subTest(case="bad_subject_missing_notes_and_missing_plan_prefix"):
+                plan_path.write_text("- [x] Task: Test task [commit: 1122334]\n", encoding="utf-8")
+
+                def side_effect_1(cmd, *args, **kwargs):
+                    if cmd[:3] == ["git", "rev-parse", "--verify"]:
+                        return subprocess.CompletedProcess(
+                            args=cmd, returncode=0, stdout="1122334abcdef\n", stderr=""
+                        )
+                    if cmd[:4] == ["git", "log", "-1", "--pretty=%B"]:
+                        return subprocess.CompletedProcess(
+                            args=cmd, returncode=0, stdout="chore: manual plan update\n", stderr=""
+                        )
+                    if cmd[:4] == ["git", "log", "-1", "--format=%B"]:
+                        return subprocess.CompletedProcess(
+                            args=cmd, returncode=0, stdout="WIP fixed stuff\n", stderr=""
+                        )
+                    if cmd[:3] == ["git", "notes", "show"]:
+                        return subprocess.CompletedProcess(
+                            args=cmd, returncode=1, stdout="", stderr="No note found"
+                        )
+                    return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
+
+                with patch("subprocess.run", side_effect=side_effect_1):
+                    with self.assertRaises(SupervisorInvariantError) as ctx:
+                        audit_git_commit_and_notes(complete_task, "1122334", plan_path, cwd=tmp)
+
+                err_msg = str(ctx.exception)
+                self.assertIn(
+                    "Commit '1122334' subject 'WIP fixed stuff' violates Conventional Commits",
+                    err_msg,
+                )
+                self.assertIn("Missing git notes on commit '1122334'", err_msg)
+                self.assertIn(
+                    f"Latest commit on '{plan_path}' (task 1) is missing 'conductor(plan)' prefix",
+                    err_msg,
+                )
+
+            with self.subTest(case="ancestry_notes_fields_plan_sha_and_prefix"):
+                plan_path.write_text("- [x] Task: Test task\n", encoding="utf-8")
+
+                def side_effect_2(cmd, *args, **kwargs):
+                    if cmd[:3] == ["git", "rev-parse", "--verify"]:
+                        return subprocess.CompletedProcess(
+                            args=cmd, returncode=0, stdout="1122334abcdef\n", stderr=""
+                        )
+                    if cmd[:3] == ["git", "merge-base", "--is-ancestor"]:
+                        return subprocess.CompletedProcess(args=cmd, returncode=1, stdout="", stderr="")
+                    if cmd[:4] == ["git", "log", "-1", "--pretty=%B"]:
+                        return subprocess.CompletedProcess(
+                            args=cmd, returncode=0, stdout="docs: edited plan\n", stderr=""
+                        )
+                    if cmd[:4] == ["git", "log", "-1", "--format=%B"]:
+                        return subprocess.CompletedProcess(
+                            args=cmd, returncode=0, stdout="feat(core): valid subject\n", stderr=""
+                        )
+                    if cmd[:3] == ["git", "notes", "show"]:
+                        return subprocess.CompletedProcess(
+                            args=cmd,
+                            returncode=0,
+                            stdout="Task: T1\nSummary: S\n",
+                            stderr="",
+                        )
+                    return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
+
+                with patch("subprocess.run", side_effect=side_effect_2):
+                    with self.assertRaises(SupervisorInvariantError) as ctx:
+                        audit_git_commit_and_notes(
+                            complete_task,
+                            "1122334",
+                            plan_path,
+                            cwd=tmp,
+                            base_sha="abc1234",
+                        )
+
+                err_msg = str(ctx.exception)
+                self.assertIn(
+                    "Commit '1122334' is not a descendant of baseline 'abc1234'",
+                    err_msg,
+                )
+                self.assertIn("Commit '1122334' is not an ancestor of HEAD", err_msg)
+                self.assertIn(
+                    "Git notes on commit '1122334' missing required field 'Files:'",
+                    err_msg,
+                )
+                self.assertIn(
+                    "Git notes on commit '1122334' missing required field 'Rationale:'",
+                    err_msg,
+                )
+                self.assertIn(
+                    f"Plan file '{plan_path}' lacks a '[x]' task line referencing commit '1122334'",
+                    err_msg,
+                )
+                self.assertIn(
+                    f"Latest commit on '{plan_path}' (task 1) is missing 'conductor(plan)' prefix",
+                    err_msg,
+                )
+
+            with self.subTest(case="symbolic_ref_matching_baseline_aggregates_downstream"):
+                plan_path.write_text("- [x] Task: Test task [commit: 1122334]\n", encoding="utf-8")
+
+                def side_effect_3(cmd, *args, **kwargs):
+                    if cmd[:3] == ["git", "rev-parse", "--verify"]:
+                        return subprocess.CompletedProcess(
+                            args=cmd, returncode=0, stdout="1122334abcdef\n", stderr=""
+                        )
+                    if cmd[:4] == ["git", "log", "-1", "--pretty=%B"]:
+                        return subprocess.CompletedProcess(
+                            args=cmd, returncode=0, stdout="chore: manual\n", stderr=""
+                        )
+                    if cmd[:4] == ["git", "log", "-1", "--format=%B"]:
+                        return subprocess.CompletedProcess(
+                            args=cmd, returncode=0, stdout="bad subject\n", stderr=""
+                        )
+                    if cmd[:3] == ["git", "notes", "show"]:
+                        return subprocess.CompletedProcess(
+                            args=cmd, returncode=1, stdout="", stderr="No note found"
+                        )
+                    return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
+
+                with patch("subprocess.run", side_effect=side_effect_3):
+                    with self.assertRaises(SupervisorInvariantError) as ctx:
+                        audit_git_commit_and_notes(
+                            complete_task,
+                            "HEAD",
+                            plan_path,
+                            cwd=tmp,
+                            base_sha="1122334",
+                        )
+
+                err_msg = str(ctx.exception)
+                self.assertIn(
+                    "Task commit SHA '1122334abcdef' matches baseline SHA '1122334' (no new commit created)",
+                    err_msg,
+                )
+                self.assertIn("violates Conventional Commits", err_msg)
+                self.assertIn("Missing git notes on commit 'HEAD'", err_msg)
+                self.assertIn("missing 'conductor(plan)' prefix", err_msg)
+
+            with self.subTest(case="process_execution_error_propagates_after_earlier_violations"):
+                plan_path.write_text("- [x] Task: Test task [commit: 1122334]\n", encoding="utf-8")
+
+                def side_effect_4(cmd, *args, **kwargs):
+                    if cmd[:3] == ["git", "rev-parse", "--verify"]:
+                        return subprocess.CompletedProcess(
+                            args=cmd, returncode=0, stdout="1122334abcdef\n", stderr=""
+                        )
+                    if cmd[:4] == ["git", "log", "-1", "--pretty=%B"]:
+                        return subprocess.CompletedProcess(
+                            args=cmd, returncode=1, stdout="", stderr="log error"
+                        )
+                    if cmd[:4] == ["git", "log", "-1", "--format=%B"]:
+                        return subprocess.CompletedProcess(
+                            args=cmd, returncode=0, stdout="bad subject\n", stderr=""
+                        )
+                    if cmd[:3] == ["git", "notes", "show"]:
+                        return subprocess.CompletedProcess(
+                            args=cmd,
+                            returncode=0,
+                            stdout="Task: T\nSummary: S\nFiles: F\nRationale: R\n",
+                            stderr="",
+                        )
+                    return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
+
+                with patch("subprocess.run", side_effect=side_effect_4):
+                    with self.assertRaises(ConductorError) as ctx:
+                        audit_git_commit_and_notes(complete_task, "1122334", plan_path, cwd=tmp)
+                self.assertIsInstance(ctx.exception, ProcessExecutionError)
+
+    def test_audit_git_commit_and_notes_preserves_exact_single_violation_messages(self) -> None:
+        complete_task = TaskInfo(
+            task_num=1,
+            description="Test task",
+            status="complete",
+            status_char="x",
+            is_checkpoint=False,
+            commit_sha="1122334",
+        )
+        pending_task = TaskInfo(
+            task_num=1,
+            description="Test task",
+            status="pending",
+            status_char=" ",
+            is_checkpoint=False,
+            commit_sha="1122334",
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            plan_path = tmp / "plan.md"
+
+            cases = [
+                (
+                    "bad_subject",
+                    complete_task,
+                    "- [x] Task: Test task [commit: 1122334]\n",
+                    None,
+                    "Commit '1122334' subject 'WIP bad header' violates Conventional Commits",
+                ),
+                (
+                    "missing_notes",
+                    complete_task,
+                    "- [x] Task: Test task [commit: 1122334]\n",
+                    None,
+                    "Missing git notes on commit '1122334'",
+                ),
+                (
+                    "missing_single_note_field",
+                    complete_task,
+                    "- [x] Task: Test task [commit: 1122334]\n",
+                    None,
+                    "Git notes on commit '1122334' missing required field 'Rationale:'",
+                ),
+                (
+                    "missing_plan_sha",
+                    complete_task,
+                    "- [x] Task: Test task\n",
+                    None,
+                    f"Plan file '{plan_path}' lacks a '[x]' task line referencing commit '1122334'",
+                ),
+                (
+                    "missing_plan_prefix",
+                    complete_task,
+                    "- [x] Task: Test task [commit: 1122334]\n",
+                    None,
+                    f"Latest commit on '{plan_path}' (task 1) is missing 'conductor(plan)' prefix",
+                ),
+                (
+                    "not_descendant",
+                    complete_task,
+                    "- [x] Task: Test task [commit: 1122334]\n",
+                    "abc1234",
+                    "Commit '1122334' is not a descendant of baseline 'abc1234'",
+                ),
+                (
+                    "not_head_ancestor",
+                    complete_task,
+                    "- [x] Task: Test task [commit: 1122334]\n",
+                    None,
+                    "Commit '1122334' is not an ancestor of HEAD",
+                ),
+                (
+                    "incomplete_task_status",
+                    pending_task,
+                    "- [x] Task: Test task [commit: 1122334]\n",
+                    None,
+                    "Task 1 status is 'pending', expected 'complete'",
+                ),
+            ]
+
+            for case_name, task_obj, plan_content, base_sha, expected in cases:
+                with self.subTest(case=case_name):
+                    plan_path.write_text(plan_content, encoding="utf-8")
+
+                    def make_runner(active_case: str):
+                        def runner(cmd, *args, **kwargs):
+                            if cmd[:3] == ["git", "rev-parse", "--verify"]:
+                                return subprocess.CompletedProcess(
+                                    args=cmd, returncode=0, stdout="1122334abcdef\n", stderr=""
+                                )
+                            if cmd[:3] == ["git", "merge-base", "--is-ancestor"]:
+                                if active_case == "not_descendant" and cmd[3] == "abc1234":
+                                    return subprocess.CompletedProcess(
+                                        args=cmd, returncode=1, stdout="", stderr=""
+                                    )
+                                if active_case == "not_head_ancestor" and cmd[4] == "HEAD":
+                                    return subprocess.CompletedProcess(
+                                        args=cmd, returncode=1, stdout="", stderr=""
+                                    )
+                                return subprocess.CompletedProcess(
+                                    args=cmd, returncode=0, stdout="", stderr=""
+                                )
+                            if cmd[:4] == ["git", "log", "-1", "--pretty=%B"]:
+                                msg = (
+                                    "chore: unrelated plan edit\n"
+                                    if active_case == "missing_plan_prefix"
+                                    else "conductor(plan): update plan\n"
+                                )
+                                return subprocess.CompletedProcess(
+                                    args=cmd, returncode=0, stdout=msg, stderr=""
+                                )
+                            if cmd[:4] == ["git", "log", "-1", "--format=%B"]:
+                                msg = (
+                                    "WIP bad header\n"
+                                    if active_case == "bad_subject"
+                                    else "feat(core): valid subject\n"
+                                )
+                                return subprocess.CompletedProcess(
+                                    args=cmd, returncode=0, stdout=msg, stderr=""
+                                )
+                            if cmd[:3] == ["git", "notes", "show"]:
+                                if active_case == "missing_notes":
+                                    return subprocess.CompletedProcess(
+                                        args=cmd, returncode=1, stdout="", stderr="No note found"
+                                    )
+                                if active_case == "missing_single_note_field":
+                                    return subprocess.CompletedProcess(
+                                        args=cmd,
+                                        returncode=0,
+                                        stdout="Task: T\nSummary: S\nFiles: F\n",
+                                        stderr="",
+                                    )
+                                return subprocess.CompletedProcess(
+                                    args=cmd,
+                                    returncode=0,
+                                    stdout="Task: T\nSummary: S\nFiles: F\nRationale: R\n",
+                                    stderr="",
+                                )
+                            return subprocess.CompletedProcess(
+                                args=cmd, returncode=0, stdout="", stderr=""
+                            )
+
+                        return runner
+
+                    with patch("subprocess.run", side_effect=make_runner(case_name)):
+                        with self.assertRaises(SupervisorInvariantError) as ctx:
+                            audit_git_commit_and_notes(
+                                task_obj,
+                                "1122334",
+                                plan_path,
+                                cwd=tmp,
+                                base_sha=base_sha,
+                            )
+                    self.assertEqual(str(ctx.exception), expected)
+
     def test_verify_checkpoint_commit_and_notes_valid_and_failures(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)

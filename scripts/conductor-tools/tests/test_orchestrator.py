@@ -1222,6 +1222,287 @@ class TestTier2ExecutionDispatch(unittest.TestCase):
             )
             self.assertEqual(status_res.stdout.strip(), "")
 
+    def test_tier2_audit_aggregates_verification_and_commit_audit_failures_for_repair_turn(
+        self,
+    ) -> None:
+        with self.subTest(case="direct_helper_aggregation"), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            track_dir = _create_synthetic_track(root, "demo", plan_md=self._COMPLETED_PLAN_MD)
+
+            with (
+                patch.object(
+                    orchestrator,
+                    "verify_task_execution",
+                    side_effect=SupervisorInvariantError(
+                        "Red task modified production code: src/widget.py"
+                    ),
+                ),
+                patch.object(
+                    orchestrator,
+                    "audit_git_commit_and_notes",
+                    side_effect=SupervisorInvariantError(
+                        "Missing git notes on commit 'abc1234'"
+                    ),
+                ) as mock_audit,
+            ):
+                with self.assertRaises(SupervisorInvariantError) as ctx:
+                    orchestrator._run_tier2_verification_and_audit(
+                        "demo", track_dir, 1, 1, "base001", root, RepoProfile()
+                    )
+
+            mock_audit.assert_called_once()
+            self.assertIn(
+                "Red task modified production code: src/widget.py", str(ctx.exception)
+            )
+            self.assertIn("Missing git notes on commit 'abc1234'", str(ctx.exception))
+
+        with (
+            self.subTest(case="dispatch_forwards_aggregated_error_to_repair_turn"),
+            tempfile.TemporaryDirectory() as tmp,
+        ):
+            root = Path(tmp)
+            _create_synthetic_track(root, "demo", plan_md=self._COMPLETED_PLAN_MD)
+
+            with (
+                contextlib.redirect_stderr(io.StringIO()),
+                patch.object(orchestrator, "verify_git_commit", return_value="base001"),
+                patch.object(orchestrator, "generate_turn_prompt", return_value="EXEC PROMPT"),
+                patch.object(orchestrator, "run_agy_turn", return_value=(0, "ok", "")),
+                patch.object(
+                    orchestrator, "check_working_tree_cleanliness", return_value=(True, ())
+                ),
+                patch.object(
+                    orchestrator,
+                    "verify_task_execution",
+                    side_effect=[
+                        SupervisorInvariantError("Green test failed: widget assertion"),
+                        True,
+                    ],
+                ),
+                patch.object(
+                    orchestrator,
+                    "audit_git_commit_and_notes",
+                    side_effect=[
+                        SupervisorInvariantError(
+                            "Latest commit on 'plan.md' (task 1) is missing 'conductor(plan)' prefix"
+                        ),
+                        True,
+                    ],
+                ),
+                patch.object(
+                    orchestrator,
+                    "dispatch_verification_repair_turn",
+                    return_value=True,
+                ) as mock_repair,
+                patch.object(orchestrator, "revert_false_task_completion"),
+            ):
+                try:
+                    result = orchestrator.dispatch_tier2_execution(
+                        "demo", 1, 1, auto_recover=True, cwd=root
+                    )
+                except SupervisorInvariantError as exc:
+                    self.fail(
+                        "Expected attempt 1 to aggregate verification and audit failures "
+                        f"before the repair turn, but attempt 2 raised: {exc}"
+                    )
+
+            self.assertTrue(result)
+            mock_repair.assert_called_once()
+            repair_error = mock_repair.call_args.kwargs["error_message"]
+            self.assertIn("Green test failed: widget assertion", repair_error)
+            self.assertIn("missing 'conductor(plan)' prefix", repair_error)
+
+        with self.subTest(case="single_violation_exact_messages"), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            track_dir = _create_synthetic_track(root, "demo", plan_md=self._COMPLETED_PLAN_MD)
+
+            with (
+                patch.object(
+                    orchestrator,
+                    "verify_task_execution",
+                    side_effect=SupervisorInvariantError("Single verification failure"),
+                ),
+                patch.object(orchestrator, "audit_git_commit_and_notes", return_value=True),
+            ):
+                with self.assertRaises(SupervisorInvariantError) as ctx:
+                    orchestrator._run_tier2_verification_and_audit(
+                        "demo", track_dir, 1, 1, "base001", root, RepoProfile()
+                    )
+            self.assertEqual(str(ctx.exception), "Single verification failure")
+
+            with (
+                patch.object(orchestrator, "verify_task_execution", return_value=True),
+                patch.object(
+                    orchestrator,
+                    "audit_git_commit_and_notes",
+                    side_effect=SupervisorInvariantError("Single audit failure"),
+                ),
+            ):
+                with self.assertRaises(SupervisorInvariantError) as ctx:
+                    orchestrator._run_tier2_verification_and_audit(
+                        "demo", track_dir, 1, 1, "base001", root, RepoProfile()
+                    )
+            self.assertEqual(str(ctx.exception), "Single audit failure")
+
+            unmarked_plan = (
+                "# Demo Track Plan\n\n"
+                "## Phase 1: Core Feature\n"
+                "- [ ] Task: Write failing unit tests for widget (TDD Red phase)\n"
+            )
+            (track_dir / "plan.md").write_text(unmarked_plan, encoding="utf-8")
+            with patch.object(orchestrator, "verify_task_execution", return_value=True):
+                with self.assertRaises(SupervisorInvariantError) as ctx:
+                    orchestrator._run_tier2_verification_and_audit(
+                        "demo", track_dir, 1, 1, "base001", root, RepoProfile()
+                    )
+            self.assertEqual(
+                str(ctx.exception),
+                f"Task 1 in {track_dir / 'plan.md'} was not marked [x] with [commit: <sha>].",
+            )
+
+    def test_tier2_audit_combines_verification_failure_with_unmarked_plan_and_skips_commit_checks(
+        self,
+    ) -> None:
+        cases = [
+            (
+                "unmarked",
+                "# Demo Track Plan\n\n## Phase 1: Core Feature\n"
+                "- [ ] Task: Write failing unit tests for widget (TDD Red phase)\n",
+            ),
+            (
+                "missing_sha",
+                "# Demo Track Plan\n\n## Phase 1: Core Feature\n"
+                "- [x] Task: Write failing unit tests for widget (TDD Red phase)\n",
+            ),
+        ]
+        for label, plan_md in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                track_dir = _create_synthetic_track(root, "demo", plan_md=plan_md)
+
+                with (
+                    patch.object(
+                        orchestrator,
+                        "verify_task_execution",
+                        side_effect=SupervisorInvariantError(
+                            "Red task test unexpectedly passed (exit code 0): pytest"
+                        ),
+                    ),
+                    patch.object(orchestrator, "audit_git_commit_and_notes") as mock_audit,
+                    patch.object(git_scope, "_assert_plan_commit") as mock_assert_plan_commit,
+                ):
+                    with self.assertRaises(SupervisorInvariantError) as ctx:
+                        orchestrator._run_tier2_verification_and_audit(
+                            "demo", track_dir, 1, 1, "base001", root, RepoProfile()
+                        )
+
+                err_msg = str(ctx.exception)
+                self.assertIn(
+                    "Red task test unexpectedly passed (exit code 0): pytest",
+                    err_msg,
+                )
+                self.assertIn(
+                    f"Task 1 in {track_dir / 'plan.md'} was not marked [x] with [commit: <sha>].",
+                    err_msg,
+                )
+                mock_audit.assert_not_called()
+                mock_assert_plan_commit.assert_not_called()
+
+    def test_tier2_audit_propagates_process_execution_error_immediately(self) -> None:
+        with self.subTest(case="verify_raises_process_error"), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            track_dir = _create_synthetic_track(root, "demo", plan_md=self._COMPLETED_PLAN_MD)
+
+            with (
+                patch.object(
+                    orchestrator,
+                    "verify_task_execution",
+                    side_effect=ProcessExecutionError("git diff failed"),
+                ),
+                patch.object(orchestrator, "parse_track_plan") as mock_parse,
+                patch.object(orchestrator, "audit_git_commit_and_notes") as mock_audit,
+            ):
+                with self.assertRaises(ConductorError) as ctx:
+                    orchestrator._run_tier2_verification_and_audit(
+                        "demo", track_dir, 1, 1, "base001", root, RepoProfile()
+                    )
+
+            self.assertIsInstance(ctx.exception, ProcessExecutionError)
+            mock_parse.assert_not_called()
+            mock_audit.assert_not_called()
+
+        with (
+            self.subTest(case="audit_raises_process_error_after_verify_invariant_error"),
+            tempfile.TemporaryDirectory() as tmp,
+        ):
+            root = Path(tmp)
+            track_dir = _create_synthetic_track(root, "demo", plan_md=self._COMPLETED_PLAN_MD)
+
+            with (
+                patch.object(
+                    orchestrator,
+                    "verify_task_execution",
+                    side_effect=SupervisorInvariantError("Verification mismatch"),
+                ),
+                patch.object(
+                    orchestrator,
+                    "audit_git_commit_and_notes",
+                    side_effect=ProcessExecutionError("git log failed"),
+                ),
+            ):
+                with self.assertRaises(ConductorError) as ctx:
+                    orchestrator._run_tier2_verification_and_audit(
+                        "demo", track_dir, 1, 1, "base001", root, RepoProfile()
+                    )
+
+            self.assertIsInstance(ctx.exception, ProcessExecutionError)
+
+        for label, verify_exc, audit_exc in (
+            ("verify_process_error", ProcessExecutionError("subprocess failure"), True),
+            (
+                "audit_process_error_after_verify_invariant",
+                SupervisorInvariantError("Verification mismatch"),
+                ProcessExecutionError("subprocess failure"),
+            ),
+        ):
+            with (
+                self.subTest(case=f"dispatch_no_repair_or_revert_{label}"),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                root = Path(tmp)
+                _create_synthetic_track(root, "demo", plan_md=self._COMPLETED_PLAN_MD)
+
+                with (
+                    contextlib.redirect_stderr(io.StringIO()),
+                    patch.object(orchestrator, "verify_git_commit", return_value="base001"),
+                    patch.object(orchestrator, "generate_turn_prompt", return_value="EXEC PROMPT"),
+                    patch.object(orchestrator, "run_agy_turn", return_value=(0, "ok", "")),
+                    patch.object(
+                        orchestrator, "check_working_tree_cleanliness", return_value=(True, ())
+                    ),
+                    patch.object(
+                        orchestrator,
+                        "verify_task_execution",
+                        side_effect=verify_exc,
+                    ),
+                    patch.object(
+                        orchestrator,
+                        "audit_git_commit_and_notes",
+                        side_effect=audit_exc if isinstance(audit_exc, Exception) else None,
+                        return_value=True,
+                    ),
+                    patch.object(orchestrator, "dispatch_verification_repair_turn") as mock_repair,
+                    patch.object(orchestrator, "revert_false_task_completion") as mock_revert,
+                ):
+                    with self.assertRaises(ConductorError) as ctx:
+                        orchestrator.dispatch_tier2_execution(
+                            "demo", 1, 1, auto_recover=True, cwd=root
+                        )
+
+                self.assertIsInstance(ctx.exception, ProcessExecutionError)
+                mock_repair.assert_not_called()
+                mock_revert.assert_not_called()
+
 
 class TestGate1CheckpointDispatch(unittest.TestCase):
     """Verify Gate 1 checkpoint prompt generation, model defaults, cleanliness, and verification."""

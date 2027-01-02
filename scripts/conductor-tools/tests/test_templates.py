@@ -553,6 +553,45 @@ class TestBuildPlanPrompt(unittest.TestCase):
                 )
             self.assertIn("Plan Phase 1 Task 2 only", prompt)
 
+    def test_plan_prompt_requires_conductor_plan_commit_single_sha_and_note_fields(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            track_plan = _make_synthetic_track(root)
+
+            prompt = build_plan_prompt(
+                track_plan,
+                1,
+                2,
+                task_desc="Implement widget module",
+                profile=RepoProfile(),
+                repo_root=root,
+            )
+            self.assertIn("conductor(plan):", prompt)
+            self.assertIn("[x]", prompt)
+            self.assertIn("[commit: <short_sha>]", prompt)
+            self.assertIn("single", prompt.lower())
+            self.assertIn("git notes add", prompt)
+            for note_field in ("Task", "Summary", "Files", "Rationale"):
+                self.assertIn(note_field, prompt)
+            self.assertIn("plan.md", prompt)
+
+            custom_profile = RepoProfile(
+                supervisor=SupervisorProfile(
+                    required_note_fields=("Task:", "Ticket:", "Owner:"),
+                )
+            )
+            custom_prompt = build_plan_prompt(
+                track_plan,
+                1,
+                2,
+                task_desc="Implement widget module",
+                profile=custom_profile,
+                repo_root=root,
+            )
+            self.assertIn("Task, Ticket, Owner", custom_prompt)
+            self.assertIn("conductor(plan):", custom_prompt)
+            self.assertIn("[commit: <short_sha>]", custom_prompt)
+
 
 class TestBuildExecPrompt(unittest.TestCase):
     """Verify Tier 2 execution prompt rendering across Red, Green, Exempt, and Checkpoint modes."""
@@ -793,6 +832,108 @@ class TestBuildExecPrompt(unittest.TestCase):
             self.assertIn("Execute Phase 1 Checkpoint (Task 2)", ckpt_prompt)
             self.assertIn("Unattended Execution Mode", ckpt_prompt)
             self.assertNotIn("ask_question", ckpt_prompt)
+
+    def test_exec_prompt_emits_unconditional_post_execution_invariants(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            track_plan = _make_synthetic_track(root)
+            rel_track_dir = "conductor/tracks/demo-track_20261117"
+            plan_file_t2 = track_plan.track_dir / "phase-1-task-2-plan.md"
+            plan_file_t1 = track_plan.track_dir / "phase-1-task-1-plan.md"
+            green_bp = TaskBlueprint(
+                plan_path=plan_file_t2,
+                target_files=("src/widget.py",),
+                post_exec_section="Section 4 (Post-Execution)",
+                post_exec_commit_msg="feat(demo): implement widget",
+            )
+            green_strategy = VerificationStrategy(
+                mode=PromptMode.GREEN,
+                commands=("pytest tests/test_widget.py",),
+                commit_msg="feat(demo): implement widget",
+            )
+
+            with self.subTest(case="blueprint_with_post_exec_section"):
+                plan_file_t2.write_text("# Task 2 Plan\n\n## Section 4 (Post-Execution)\n", encoding="utf-8")
+                prompt = build_exec_prompt(
+                    track_plan,
+                    1,
+                    2,
+                    blueprint=green_bp,
+                    strategy=green_strategy,
+                    repo_root=root,
+                )
+                self.assertIn("Follow Section 4 (Post-Execution)", prompt)
+                self.assertNotIn("otherwise:", prompt.lower())
+                self.assertIn("conventional commit", prompt.lower())
+                self.assertIn("feat(demo): implement widget", prompt)
+                for note_field in ("Task", "Summary", "Files", "Rationale"):
+                    self.assertIn(note_field, prompt)
+                self.assertIn("[x]", prompt)
+                self.assertIn("single", prompt.lower())
+                self.assertIn("[commit: <short_sha>]", prompt)
+                self.assertIn(f"{rel_track_dir}/plan.md", prompt)
+                self.assertIn("conductor(plan):", prompt)
+
+            with self.subTest(case="blueprint_without_post_exec_section"):
+                plan_file_t1.write_text(
+                    "# Task 1 Plan\n\n- **Path:** `tests/test_widget.py`\n",
+                    encoding="utf-8",
+                )
+                prompt = build_exec_prompt(
+                    track_plan,
+                    1,
+                    1,
+                    repo_root=root,
+                )
+                self.assertNotIn("otherwise:", prompt.lower())
+                self.assertIn("conventional commit", prompt.lower())
+                self.assertIn("test(demo):", prompt)
+                for note_field in ("Task", "Summary", "Files", "Rationale"):
+                    self.assertIn(note_field, prompt)
+                self.assertIn("[x]", prompt)
+                self.assertIn("single", prompt.lower())
+                self.assertIn("[commit: <short_sha>]", prompt)
+                self.assertIn("conductor(plan):", prompt)
+
+            with self.subTest(case="direct_inline_skip_plan"):
+                if plan_file_t2.exists():
+                    plan_file_t2.unlink()
+                prompt = build_exec_prompt(
+                    track_plan,
+                    1,
+                    2,
+                    skip_plan=True,
+                    repo_root=root,
+                )
+                self.assertNotIn("otherwise:", prompt.lower())
+                self.assertIn("conventional commit", prompt.lower())
+                for note_field in ("Task", "Summary", "Files", "Rationale"):
+                    self.assertIn(note_field, prompt)
+                self.assertIn("[x]", prompt)
+                self.assertIn("single", prompt.lower())
+                self.assertIn("[commit: <short_sha>]", prompt)
+                self.assertIn("conductor(plan):", prompt)
+
+            with self.subTest(case="custom_note_fields_with_post_exec_section"):
+                plan_file_t2.write_text("# Task 2 Plan\n\n## Section 4 (Post-Execution)\n", encoding="utf-8")
+                custom_profile = RepoProfile(
+                    supervisor=SupervisorProfile(
+                        required_note_fields=("Task:", "Ticket:"),
+                    )
+                )
+                prompt = build_exec_prompt(
+                    track_plan,
+                    1,
+                    2,
+                    blueprint=green_bp,
+                    strategy=green_strategy,
+                    profile=custom_profile,
+                    repo_root=root,
+                )
+                self.assertNotIn("otherwise:", prompt.lower())
+                self.assertIn("Task, Ticket", prompt)
+                self.assertIn("conductor(plan):", prompt)
+                self.assertIn("[commit: <short_sha>]", prompt)
 
 
 class TestBuildCheckpointPrompt(unittest.TestCase):
