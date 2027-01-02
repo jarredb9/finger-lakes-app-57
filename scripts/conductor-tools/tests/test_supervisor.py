@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.parse import quote
 
 from conductor_tools import git_scope, models, parser, strategy
 import conductor_tools.supervisor as supervisor
@@ -719,6 +720,355 @@ class TestParseTestFailureMarkers(unittest.TestCase):
         ok, _ = supervisor.parse_test_failure_markers("cannot find module '@/lib/foo'\n")
         self.assertFalse(ok)
 
+    def test_target_scoped_ts_and_deno_missing_export_markers(self) -> None:
+        repo_root = Path("/workspace/repo")
+        targets = ["pkg/shared/auth.ts"]
+        accepted_cases = [
+            (
+                "ts2305_tsc",
+                'tests/auth.test.ts(1,10): error TS2305: Module \'"../pkg/shared/auth"\' has no exported member \'requireAuth\'.',
+            ),
+            (
+                "ts2305_deno",
+                'TS2305 [ERROR]: Module \'"file:///workspace/repo/pkg/shared/auth.ts"\' has no exported member \'requireAuth\'.',
+            ),
+            (
+                "ts2614_tsc",
+                'tests/auth.test.ts(1,10): error TS2614: Module \'"../pkg/shared/auth"\' has no exported member \'default\'. Did you mean to use \'import auth from "../pkg/shared/auth"\' instead?',
+            ),
+            (
+                "ts2614_deno",
+                'TS2614 [ERROR]: Module \'"file:///workspace/repo/pkg/shared/auth.ts"\' has no exported member \'requireAuth\'.',
+            ),
+            (
+                "ts2724_tsc",
+                'tests/auth.test.ts(1,10): error TS2724: \'"../pkg/shared/auth"\' has no exported member named \'requireAuth\'. Did you mean \'verifyAuth\'?',
+            ),
+            (
+                "ts2724_deno",
+                'TS2724 [ERROR]: \'"file:///workspace/repo/pkg/shared/auth.ts"\' has no exported member named \'requireAuth\'. Did you mean \'verifyAuth\'?',
+            ),
+            (
+                "ts2307_deno",
+                "TS2307 [ERROR]: Cannot find module 'file:///workspace/repo/pkg/shared/auth.ts' or its corresponding type declarations.",
+            ),
+        ]
+        for label, output in accepted_cases:
+            with self.subTest(case=label):
+                ok, _ = supervisor.parse_test_failure_markers(
+                    output,
+                    expected_targets=targets,
+                    work_dir=repo_root,
+                )
+                self.assertTrue(ok)
+
+        rejected_without_targets = [
+            (
+                "ts2305_tsc_no_targets",
+                'tests/auth.test.ts(1,10): error TS2305: Module \'"../pkg/shared/auth"\' has no exported member \'requireAuth\'.',
+            ),
+            (
+                "ts2305_deno_no_targets",
+                'TS2305 [ERROR]: Module \'"file:///workspace/repo/pkg/shared/auth.ts"\' has no exported member \'requireAuth\'.',
+            ),
+            (
+                "ts2614_deno_no_targets",
+                'TS2614 [ERROR]: Module \'"file:///workspace/repo/pkg/shared/auth.ts"\' has no exported member \'requireAuth\'.',
+            ),
+            (
+                "ts2724_deno_no_targets",
+                'TS2724 [ERROR]: \'"file:///workspace/repo/pkg/shared/auth.ts"\' has no exported member named \'requireAuth\'. Did you mean \'verifyAuth\'?',
+            ),
+        ]
+        for label, output in rejected_without_targets:
+            with self.subTest(case=label):
+                ok, _ = supervisor.parse_test_failure_markers(
+                    output,
+                    expected_targets=None,
+                    work_dir=repo_root,
+                )
+                self.assertFalse(ok)
+
+    def test_all_occurrences_fail_closed_for_ts_and_esm_diagnostics(self) -> None:
+        repo_root = Path("/workspace/repo")
+        default_targets = ["pkg/shared/auth.ts"]
+        cases: list[tuple[str, str, list[str] | None]] = [
+            (
+                "ts2305_target_plus_non_target",
+                (
+                    'tests/auth.test.ts(1,10): error TS2305: Module \'"../pkg/shared/auth"\' has no exported member \'requireAuth\'.\n'
+                    'tests/auth.test.ts(2,10): error TS2305: Module \'"../pkg/other/billing"\' has no exported member \'charge\'.\n'
+                ),
+                default_targets,
+            ),
+            (
+                "ts2305_target_plus_test_file",
+                (
+                    'tests/auth.test.ts(1,10): error TS2305: Module \'"../pkg/shared/auth"\' has no exported member \'requireAuth\'.\n'
+                    'tests/auth.test.ts(2,10): error TS2305: Module \'"./helpers"\' has no exported member \'seed\'.\n'
+                ),
+                ["pkg/shared/auth.ts", "tests/helpers.ts"],
+            ),
+            (
+                "ts2305_deno_plus_ts2345_deno",
+                (
+                    'TS2305 [ERROR]: Module \'"file:///workspace/repo/pkg/shared/auth.ts"\' has no exported member \'requireAuth\'.\n'
+                    "TS2345 [ERROR]: Argument of type 'string' is not assignable to parameter of type 'number'.\n"
+                ),
+                default_targets,
+            ),
+            (
+                "standalone_ts2345_deno_with_targets",
+                (
+                    "TS2345 [ERROR]: Argument of type 'string' is not assignable to parameter of type 'number'.\n"
+                    "expect(received).toBe(1)\n"
+                ),
+                default_targets,
+            ),
+            (
+                "standalone_ts2345_deno_no_targets",
+                (
+                    "TS2345 [ERROR]: Argument of type 'string' is not assignable to parameter of type 'number'.\n"
+                    "expect(received).toBe(1)\n"
+                ),
+                None,
+            ),
+            (
+                "ts2305_target_plus_ts2322_tsc",
+                (
+                    'tests/auth.test.ts(1,10): error TS2305: Module \'"../pkg/shared/auth"\' has no exported member \'requireAuth\'.\n'
+                    "tests/auth.test.ts(4,3): error TS2322: Type 'string' is not assignable to type 'number'.\n"
+                ),
+                default_targets,
+            ),
+            (
+                "ts2305_target_plus_unparseable_ts2305",
+                (
+                    'TS2305 [ERROR]: Module \'"file:///workspace/repo/pkg/shared/auth.ts"\' has no exported member \'requireAuth\'.\n'
+                    "TS2305 [ERROR]: Unparseable diagnostic without quoted module\n"
+                ),
+                default_targets,
+            ),
+            (
+                "esm_plus_parse_err",
+                (
+                    "SyntaxError: The requested module './auth.ts' does not provide an export named 'requireAuth'\n"
+                    "SyntaxError: Unexpected token '}'\n"
+                ),
+                default_targets,
+            ),
+            (
+                "esm_target_plus_non_target",
+                (
+                    "SyntaxError: The requested module './auth.ts' does not provide an export named 'requireAuth'\n"
+                    "SyntaxError: The requested module './unrelated.ts' does not provide an export named 'other'\n"
+                ),
+                default_targets,
+            ),
+        ]
+        for label, output, targets in cases:
+            with self.subTest(case=label):
+                ok, _ = supervisor.parse_test_failure_markers(
+                    output,
+                    expected_targets=targets,
+                    work_dir=repo_root,
+                )
+                self.assertFalse(ok)
+
+    def test_target_scoped_esm_missing_export_markers(self) -> None:
+        repo_root = Path("/workspace/repo")
+        accepted_cases = [
+            (
+                "esm_relative_single_quoted",
+                "SyntaxError: The requested module './auth.ts' does not provide an export named 'requireAuth'",
+                ["pkg/shared/auth.ts"],
+            ),
+            (
+                "esm_file_uri_double_quoted",
+                'SyntaxError: The requested module "file:///workspace/repo/pkg/shared/auth.ts" does not provide an export named "requireAuth"',
+                ["pkg/shared/auth.ts"],
+            ),
+            (
+                "esm_multiple_targets",
+                (
+                    "SyntaxError: The requested module './auth.ts' does not provide an export named 'requireAuth'\n"
+                    'SyntaxError: The requested module "file:///workspace/repo/pkg/shared/tokens.ts" does not provide an export named "mintToken"\n'
+                ),
+                ["pkg/shared/auth.ts", "pkg/shared/tokens.ts"],
+            ),
+        ]
+        for label, output, targets in accepted_cases:
+            with self.subTest(case=label):
+                ok, _ = supervisor.parse_test_failure_markers(
+                    output,
+                    expected_targets=targets,
+                    work_dir=repo_root,
+                )
+                self.assertTrue(ok)
+
+        with self.subTest(case="esm_missing_export_no_targets"):
+            ok, _ = supervisor.parse_test_failure_markers(
+                "SyntaxError: The requested module './auth.ts' does not provide an export named 'requireAuth'",
+                expected_targets=None,
+                work_dir=repo_root,
+            )
+            self.assertFalse(ok)
+
+    def test_normalize_module_token_and_expected_target_uri_stripping(self) -> None:
+        with self.subTest(case="nested_quotes_and_file_uri"):
+            result = supervisor._normalize_module_token(
+                '"file:///workspace/repo/pkg/shared/auth.ts"',
+                (".ts",),
+            )
+            self.assertEqual(result, ("workspace.repo.pkg.shared.auth", "auth"))
+
+        with self.subTest(case="percent_decoded_file_uri"):
+            result = supervisor._normalize_module_token(
+                "file:///workspace/my%20repo/pkg/auth%20helper.ts",
+                (".ts",),
+            )
+            self.assertEqual(result, ("workspace.my repo.pkg.auth helper", "auth helper"))
+
+        work_dir_cases = [
+            (
+                "work_dir_file_uri",
+                "file:///workspace/repo/pkg/shared/auth.ts",
+                Path("/workspace/repo"),
+                ("pkg.shared.auth", "auth"),
+            ),
+            (
+                "work_dir_absolute_path",
+                "/workspace/repo/pkg/shared/auth.ts",
+                Path("/workspace/repo"),
+                ("pkg.shared.auth", "auth"),
+            ),
+            (
+                "work_dir_quoted_percent_encoded",
+                '"file:///workspace/my%20repo/pkg/shared/auth.ts"',
+                Path("/workspace/my repo"),
+                ("pkg.shared.auth", "auth"),
+            ),
+        ]
+        for label, raw, root_path, expected in work_dir_cases:
+            with self.subTest(case=label):
+                try:
+                    result = supervisor._normalize_module_token(
+                        raw,
+                        (".ts",),
+                        work_dir=root_path,
+                    )
+                except TypeError as exc:
+                    self.fail(f"work_dir kwarg unsupported: {exc}")
+                self.assertEqual(result, expected)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            repo_root = Path(tmpdir) / "test" / "repo"
+            repo_root.mkdir(parents=True)
+
+            with self.subTest(case="test_named_ancestor_stripped"):
+                matched = supervisor._is_expected_red_target_module(
+                    f'"file://{repo_root}/pkg/shared/auth.ts"',
+                    ["pkg/shared/auth.ts"],
+                    work_dir=repo_root,
+                    path_rules=PathRules(),
+                )
+                self.assertTrue(matched)
+
+            with self.subTest(case="url_encoded_target_path"):
+                spaced_root = Path(tmpdir) / "my repo"
+                spaced_root.mkdir(parents=True)
+                uri = f"file://{quote(str(spaced_root))}/pkg/auth%20helper.ts"
+                matched = supervisor._is_expected_red_target_module(
+                    uri,
+                    ["pkg/auth helper.ts"],
+                    work_dir=spaced_root,
+                    path_rules=PathRules(),
+                )
+                self.assertTrue(matched)
+
+            with self.subTest(case="empty_targets_package_root_fallback"):
+                (repo_root / "pkg").mkdir(parents=True)
+                rules = PathRules(code_prefixes=("pkg/",))
+                matched = supervisor._is_expected_red_target_module(
+                    f"file://{repo_root}/pkg/auth.ts",
+                    [],
+                    work_dir=repo_root,
+                    path_rules=rules,
+                )
+                self.assertTrue(matched)
+
+            with self.subTest(case="test_file_exclusion_preserved"):
+                matched = supervisor._is_expected_red_target_module(
+                    f"file://{repo_root}/tests/auth.test.ts",
+                    ["pkg/shared/auth.ts"],
+                    work_dir=repo_root,
+                    path_rules=PathRules(),
+                )
+                self.assertFalse(matched)
+
+    def test_deno_durations_jest_crash_guard_and_runtime_type_error(self) -> None:
+        accepted_cases: list[tuple[str, str, list[str] | None]] = [
+            ("deno_micro_sign", "test_auth ... FAILED (473\u00b5s)", None),
+            ("deno_greek_mu", "test_auth ... FAILED (473\u03bcs)", None),
+            ("deno_ascii_us", "test_auth ... FAILED (473us)", None),
+            ("deno_lt_1ms", "test_auth ... FAILED (<1ms)", None),
+            ("deno_ms", "test_auth ... FAILED (12ms)", None),
+            ("deno_sec_decimal", "test_auth ... FAILED (1.2s)", None),
+            ("deno_min_sec", "test_auth ... FAILED (1m2s)", None),
+            (
+                "jest_bullet_thrown",
+                'FAIL src/auth.test.ts\n  \u25cf auth guard \u203a rejects missing token\n    thrown: "unauthorized"\n',
+                None,
+            ),
+            (
+                "jest_summary_failed",
+                "FAIL src/auth.test.ts\nTest Suites: 1 failed, 1 total\nTests:       1 failed, 2 passed, 3 total\n",
+                None,
+            ),
+            (
+                "jest_crash_target_missing",
+                "FAIL src/auth.test.ts\n  \u25cf Test suite failed to run\n\n    Cannot find module '@/pkg/auth' from 'src/auth.test.ts'\n",
+                ["pkg/auth.ts"],
+            ),
+            ("runtime_type_error_direct", "TypeError: requireAuth is not a function\n", None),
+            (
+                "runtime_type_error_transpiled",
+                "TypeError: (0 , auth_1.requireAuth) is not a function\n",
+                None,
+            ),
+        ]
+        for label, output, targets in accepted_cases:
+            with self.subTest(case=label):
+                ok, _ = supervisor.parse_test_failure_markers(
+                    output,
+                    expected_targets=targets,
+                )
+                self.assertTrue(ok)
+
+        rejected_cases = [
+            (
+                "jest_crash_bare",
+                "FAIL src/auth.test.ts\n  \u25cf Test suite failed to run\n\n    Jest encountered an unexpected token\n",
+            ),
+            (
+                "jest_crash_type_error",
+                "FAIL src/auth.test.ts\n  \u25cf Test suite failed to run\n\n    TypeError: (0 , auth.requireAuth) is not a function\n",
+            ),
+            (
+                "jest_crash_incidental_expect",
+                "FAIL src/auth.test.ts\n  \u25cf Test suite failed to run\n\n    expect(x).toBe(1)\n",
+            ),
+            ("jest_bare_fail_path", "FAIL src/auth.test.ts\n"),
+            (
+                "unittest_error_type_error",
+                "ERROR: test_x (tests.test_mod.TestMod)\nTypeError: fn is not a function\n",
+            ),
+        ]
+        for label, output in rejected_cases:
+            with self.subTest(case=label):
+                ok, _ = supervisor.parse_test_failure_markers(output)
+                self.assertFalse(ok)
+
 
 # ---------------------------------------------------------------------------
 # 4.4 Red Target Extraction & Production Violation Detection
@@ -1059,6 +1409,246 @@ class TestVerifyRedTask(unittest.TestCase):
                 with self.assertRaises(ProcessExecutionError):
                     supervisor.verify_red_task("pytest", base_sha="abc1234", cwd=root)
 
+    def test_verify_red_task_includes_command_and_bounded_combined_excerpt_on_marker_failure(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            test_file = root / "tests" / "test_ok.py"
+            test_file.parent.mkdir(parents=True)
+            test_file.write_text("x = 1\n", encoding="utf-8")
+
+            with self.subTest(case="combined_stdout_stderr_and_command"):
+                with (
+                    patch(
+                        "conductor_tools.supervisor.subprocess.run",
+                        return_value=_completed_proc(
+                            1,
+                            stdout="STDOUT_FAILURE_DETAIL_LINE\n",
+                            stderr="npm warn deprecated pkg@1.0.0\n",
+                        ),
+                    ),
+                    patch(
+                        "conductor_tools.supervisor.get_diff_name_only",
+                        return_value=["tests/test_ok.py"],
+                    ),
+                ):
+                    with self.assertRaises(SupervisorInvariantError) as ctx:
+                        supervisor.verify_red_task(
+                            "pytest tests/test_ok.py",
+                            base_sha="abc1234",
+                            cwd=root,
+                        )
+                msg = str(ctx.exception)
+                self.assertIn(
+                    "Red task failed without valid assertion/target failure markers:",
+                    msg,
+                )
+                self.assertIn("pytest tests/test_ok.py", msg)
+                self.assertIn("STDOUT_FAILURE_DETAIL_LINE", msg)
+                self.assertIn("npm warn deprecated pkg@1.0.0", msg)
+
+            with self.subTest(case="line_bound_40_lines"):
+                stdout_lines = "\n".join(f"line-{i:03d}" for i in range(1, 71)) + "\n"
+                stderr_lines = "\n".join(f"line-{i:03d}" for i in range(71, 81)) + "\n"
+                with (
+                    patch(
+                        "conductor_tools.supervisor.subprocess.run",
+                        return_value=_completed_proc(1, stdout=stdout_lines, stderr=stderr_lines),
+                    ),
+                    patch(
+                        "conductor_tools.supervisor.get_diff_name_only",
+                        return_value=["tests/test_ok.py"],
+                    ),
+                ):
+                    with self.assertRaises(SupervisorInvariantError) as ctx:
+                        supervisor.verify_red_task(
+                            "pytest tests/test_ok.py",
+                            base_sha="abc1234",
+                            cwd=root,
+                        )
+                msg = str(ctx.exception)
+                self.assertIn("line-080", msg)
+                self.assertNotIn("line-001", msg)
+                self.assertNotIn("line-040", msg)
+
+            with self.subTest(case="char_bound_2000_chars"):
+                long_lines = [
+                    "HEAD_SENTINEL " + ("x" * 386),
+                    *("m" * 400 for _ in range(8)),
+                    ("y" * 386) + " TAIL_SENTINEL",
+                ]
+                with (
+                    patch(
+                        "conductor_tools.supervisor.subprocess.run",
+                        return_value=_completed_proc(1, stdout="\n".join(long_lines) + "\n"),
+                    ),
+                    patch(
+                        "conductor_tools.supervisor.get_diff_name_only",
+                        return_value=["tests/test_ok.py"],
+                    ),
+                ):
+                    with self.assertRaises(SupervisorInvariantError) as ctx:
+                        supervisor.verify_red_task(
+                            "pytest tests/test_ok.py",
+                            base_sha="abc1234",
+                            cwd=root,
+                        )
+                msg = str(ctx.exception)
+                self.assertIn("TAIL_SENTINEL", msg)
+                self.assertNotIn("HEAD_SENTINEL", msg)
+                self.assertLessEqual(len(msg), 2_300)
+
+    def test_verify_red_task_aggregates_test_prod_diff_and_ast_violations_preserving_single_text(
+        self,
+    ) -> None:
+        profile = _make_synthetic_ts_py_profile()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            valid_test = root / "tests" / "test_ok.py"
+            valid_test.parent.mkdir(parents=True)
+            valid_test.write_text("x = 1\n", encoding="utf-8")
+            broken_test = root / "tests" / "test_broken.py"
+            broken_test.write_text("def broken(:\n    pass\n", encoding="utf-8")
+
+            with self.subTest(case="invalid_marker_plus_multiple_prod_files"):
+                with (
+                    patch(
+                        "conductor_tools.supervisor.subprocess.run",
+                        return_value=_completed_proc(1, stdout="unrecognized runner output\n"),
+                    ),
+                    patch(
+                        "conductor_tools.supervisor.get_diff_name_only",
+                        return_value=["tests/test_ok.py", "src/service.py", "lib/helper.ts"],
+                    ),
+                ):
+                    with self.assertRaises(SupervisorInvariantError) as ctx:
+                        supervisor.verify_red_task(
+                            "pytest",
+                            base_sha="abc1234",
+                            cwd=root,
+                            profile=profile,
+                        )
+                msg = str(ctx.exception)
+                self.assertIn("without valid assertion/target failure markers", msg)
+                self.assertIn("src/service.py", msg)
+                self.assertIn("lib/helper.ts", msg)
+
+            with self.subTest(case="exit_zero_plus_prod_file_plus_broken_ast"):
+                with (
+                    patch(
+                        "conductor_tools.supervisor.subprocess.run",
+                        return_value=_completed_proc(0, stdout="OK\n"),
+                    ),
+                    patch(
+                        "conductor_tools.supervisor.get_diff_name_only",
+                        return_value=["tests/test_broken.py", "src/service.py"],
+                    ),
+                ):
+                    with self.assertRaises(SupervisorInvariantError) as ctx:
+                        supervisor.verify_red_task(
+                            "pytest",
+                            base_sha="abc1234",
+                            cwd=root,
+                            profile=profile,
+                        )
+                msg = str(ctx.exception)
+                self.assertIn("unexpectedly passed", msg)
+                self.assertIn("src/service.py", msg)
+                self.assertIn("tests/test_broken.py", msg)
+
+            with self.subTest(case="valid_red_failure_plus_multiple_prod_files"):
+                with (
+                    patch(
+                        "conductor_tools.supervisor.subprocess.run",
+                        return_value=_completed_proc(1, stdout="FAIL: test_x\nAssertionError: 1 != 2\n"),
+                    ),
+                    patch(
+                        "conductor_tools.supervisor.get_diff_name_only",
+                        return_value=["tests/test_ok.py", "src/alpha.py", "src/beta.py"],
+                    ),
+                ):
+                    with self.assertRaises(SupervisorInvariantError) as ctx:
+                        supervisor.verify_red_task(
+                            "pytest",
+                            base_sha="abc1234",
+                            cwd=root,
+                            profile=profile,
+                        )
+                msg = str(ctx.exception)
+                self.assertIn("src/alpha.py", msg)
+                self.assertIn("src/beta.py", msg)
+
+            with self.subTest(case="single_prod_file_exact_message"):
+                with (
+                    patch(
+                        "conductor_tools.supervisor.subprocess.run",
+                        return_value=_completed_proc(1, stdout="FAIL: test_x\nAssertionError: 1 != 2\n"),
+                    ),
+                    patch(
+                        "conductor_tools.supervisor.get_diff_name_only",
+                        return_value=["tests/test_ok.py", "src/service.py"],
+                    ),
+                ):
+                    with self.assertRaises(SupervisorInvariantError) as ctx:
+                        supervisor.verify_red_task(
+                            "pytest",
+                            base_sha="abc1234",
+                            cwd=root,
+                            profile=profile,
+                        )
+                self.assertEqual(
+                    str(ctx.exception),
+                    "Red task modified production code: src/service.py",
+                )
+
+            with self.subTest(case="single_exit_zero_exact_message"):
+                with (
+                    patch(
+                        "conductor_tools.supervisor.subprocess.run",
+                        return_value=_completed_proc(0, stdout="OK\n"),
+                    ),
+                    patch(
+                        "conductor_tools.supervisor.get_diff_name_only",
+                        return_value=["tests/test_ok.py"],
+                    ),
+                ):
+                    with self.assertRaises(SupervisorInvariantError) as ctx:
+                        supervisor.verify_red_task(
+                            "pytest",
+                            base_sha="abc1234",
+                            cwd=root,
+                            profile=profile,
+                        )
+                self.assertEqual(
+                    str(ctx.exception),
+                    "Red task test unexpectedly passed (exit code 0): pytest",
+                )
+
+            with self.subTest(case="single_ast_error_exact_prefix"):
+                with (
+                    patch(
+                        "conductor_tools.supervisor.subprocess.run",
+                        return_value=_completed_proc(1, stdout="FAIL: test_x\nAssertionError: 1 != 2\n"),
+                    ),
+                    patch(
+                        "conductor_tools.supervisor.get_diff_name_only",
+                        return_value=["tests/test_broken.py"],
+                    ),
+                ):
+                    with self.assertRaises(SupervisorInvariantError) as ctx:
+                        supervisor.verify_red_task(
+                            "pytest",
+                            base_sha="abc1234",
+                            cwd=root,
+                            profile=profile,
+                        )
+                self.assertTrue(
+                    str(ctx.exception).startswith(
+                        "Red task modified Python test with syntax error (tests/test_broken.py): "
+                    )
+                )
+
 
 # ---------------------------------------------------------------------------
 # 4.6 `verify_green_task`
@@ -1190,6 +1780,61 @@ class TestVerifyGreenTask(unittest.TestCase):
                         with self.assertRaises(SupervisorInvariantError):
                             supervisor.verify_green_task(bad_cmd, cwd=root, type_check_cmd=None)
                         mock_run.assert_not_called()
+
+    def test_verify_green_task_preserves_stdout_with_stderr_warnings_and_bounds_excerpt(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+
+            with self.subTest(case="combined_stdout_and_stderr_warnings"):
+                with patch(
+                    "conductor_tools.supervisor.subprocess.run",
+                    return_value=_completed_proc(
+                        1,
+                        stdout="FAIL src/widget.test.ts\nAssertionError: expected 401 got 200\n",
+                        stderr="npm warn exec The following package was not found\n",
+                    ),
+                ):
+                    with self.assertRaises(SupervisorInvariantError) as ctx:
+                        supervisor.verify_green_task("pytest", cwd=root, type_check_cmd=None)
+                msg = str(ctx.exception)
+                self.assertIn("AssertionError: expected 401 got 200", msg)
+                self.assertIn("npm warn exec", msg)
+
+            with self.subTest(case="line_bound_40_lines"):
+                stdout_lines = "\n".join(f"green-line-{i:03d}" for i in range(1, 81)) + "\n"
+                with patch(
+                    "conductor_tools.supervisor.subprocess.run",
+                    return_value=_completed_proc(
+                        1,
+                        stdout=stdout_lines,
+                        stderr="npm warn trailing warning\n",
+                    ),
+                ):
+                    with self.assertRaises(SupervisorInvariantError) as ctx:
+                        supervisor.verify_green_task("pytest", cwd=root, type_check_cmd=None)
+                msg = str(ctx.exception)
+                self.assertIn("green-line-080", msg)
+                self.assertNotIn("green-line-001", msg)
+                self.assertNotIn("green-line-035", msg)
+
+            with self.subTest(case="char_bound_2000_chars"):
+                long_lines = [
+                    "GREEN_HEAD " + ("a" * 389),
+                    *("b" * 400 for _ in range(8)),
+                    ("c" * 389) + " GREEN_TAIL",
+                ]
+                with patch(
+                    "conductor_tools.supervisor.subprocess.run",
+                    return_value=_completed_proc(1, stdout="\n".join(long_lines) + "\n"),
+                ):
+                    with self.assertRaises(SupervisorInvariantError) as ctx:
+                        supervisor.verify_green_task("pytest", cwd=root, type_check_cmd=None)
+                msg = str(ctx.exception)
+                self.assertIn("GREEN_TAIL", msg)
+                self.assertNotIn("GREEN_HEAD", msg)
+                self.assertLessEqual(len(msg), 2_300)
 
 
 # ---------------------------------------------------------------------------
