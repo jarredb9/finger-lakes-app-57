@@ -20,6 +20,9 @@
     - [x] Execute `npm run test:conductor-tools` and confirm all unit tests pass (Green).
 - [x] Task: Conductor - User Manual Verification 'Phase 1: Red-Phase Marker Parser, Target Normalization, Shared Bounded Excerpts & Red Diff Aggregation' (Protocol in workflow.md) [commit: 79e98ea8]
 
+### Phase: Review Fixes
+- [x] Task: Apply review suggestions [commit: 9f87267]
+
 ## Phase 2: Unconditional Prompt Contract & Aggregated Post-Turn Audit (Strict TDD)
 
 - [ ] Task: Write failing unit tests for unconditional `conductor(plan):` prompts and aggregated commit/turn audit diagnostics (TDD Red phase)
